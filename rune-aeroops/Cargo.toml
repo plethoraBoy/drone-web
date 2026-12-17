@@ -1,0 +1,24 @@
+# Standalone: the Rune app has its own dependency graph and must not join the
+# drone-platform microservice workspace around it.
+[workspace]
+
+[package]
+name = "aeroops"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "AeroOps drone operations console, ported to Rune for desktop and Android"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Pinned to the Rune revision this app was developed and verified against
+# (the local checkout's dev HEAD). Bump all Rune lines together.
+rune = { git = "https://github.com/anomalyco/rune", rev = "320782f0586337e9f77f22e0cbc490ed49c23377", default-features = true }
+rune-http = { git = "https://github.com/anomalyco/rune", rev = "320782f0586337e9f77f22e0cbc490ed49c23377" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev.package."*"]
+debug = false

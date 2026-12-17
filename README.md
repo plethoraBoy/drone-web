@@ -42,6 +42,13 @@ PostgreSQL is the authoritative store; Redis holds latest-state/presence caches 
 `telemetry_events` is partitioned by month. Large media files are stored on a volume, or in
 MinIO/S3 when `S3_ENDPOINT` is set (the `storage` compose profile bootstraps the bucket).
 
+## Native desktop + Android app (Rune)
+
+`rune-aeroops/` is a native port of the operations console UI built with
+[Rune](https://github.com/anomalyco/rune) for desktop and Android. It is a standalone
+Cargo project pinned to an upstream Rune revision, separate from the microservice
+workspace. See `rune-aeroops/README.md` for desktop, snapshot and APK build commands.
+
 ## Honest-status rules built into the product
 
 - A drone is only `CONNECTED` when a real link (or the simulator worker) is verified.
