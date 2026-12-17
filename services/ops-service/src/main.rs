@@ -679,10 +679,13 @@ async fn create_api_key(
     Json(b): Json<ApiKeyReq>,
 ) -> ApiResult<Response> {
     user.require_roles(&["organization_admin"])?;
-    let raw = format!("drone_{}", uuid::Uuid::new_v4().simple());
+    // drone_<prefix>_<secret>: the prefix identifies the row, the secret is
+    // only ever stored as an Argon2id hash.
+    let prefix = uuid::Uuid::new_v4().simple().to_string();
+    let raw = format!("drone_{prefix}_{}", uuid::Uuid::new_v4().simple());
     let hash = hash_password(&raw)?;
-    let id: uuid::Uuid = sqlx::query_scalar("INSERT INTO api_keys (organization_id,name,key_hash,created_by) VALUES ($1,$2,$3,$4) RETURNING id")
-        .bind(user.org_id).bind(&b.name).bind(&hash).bind(user.user_id).fetch_one(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+    let id: uuid::Uuid = sqlx::query_scalar("INSERT INTO api_keys (organization_id,name,key_hash,key_prefix,created_by) VALUES ($1,$2,$3,$4,$5) RETURNING id")
+        .bind(user.org_id).bind(&b.name).bind(&hash).bind(&prefix).bind(user.user_id).fetch_one(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     audit(
         &s.pool,
         Some(&user),

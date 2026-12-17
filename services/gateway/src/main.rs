@@ -73,7 +73,13 @@ fn route_for(path: &str) -> Option<String> {
     Some(upstream("OPS_URL", "http://ops-service:8015"))
 }
 
-const PUBLIC: &[&str] = &["/auth/login", "/auth/register", "/auth/refresh", "/health"];
+const PUBLIC: &[&str] = &[
+    "/auth/login",
+    "/auth/register",
+    "/auth/refresh",
+    "/auth/api-key",
+    "/health",
+];
 
 /// Correlation IDs are echoed to clients; only accept a bounded, safe charset.
 fn correlation_id(headers: &HeaderMap) -> String {

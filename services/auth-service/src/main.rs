@@ -347,6 +347,66 @@ async fn me(State(s): State<AppState>, user: AuthUser) -> ApiResult<axum::respon
     Ok(ok(row))
 }
 
+#[derive(Deserialize)]
+struct ApiKeyReq {
+    api_key: String,
+}
+
+/// Exchange `drone_<prefix>_<secret>` for a short-lived access token.
+/// The owning user's current role is used; revoked keys and inactive users
+/// are rejected.
+async fn api_key_exchange(
+    State(s): State<AppState>,
+    Json(b): Json<ApiKeyReq>,
+) -> ApiResult<axum::response::Response> {
+    let rest = b
+        .api_key
+        .strip_prefix("drone_")
+        .ok_or(ApiError::Unauthorized)?;
+    let prefix = rest.split('_').next().unwrap_or("");
+    if prefix.is_empty() {
+        return Err(ApiError::Unauthorized);
+    }
+    let row: Option<(uuid::Uuid, uuid::Uuid, String, Option<uuid::Uuid>)> = sqlx::query_as(
+        "SELECT id, organization_id, key_hash, created_by FROM api_keys WHERE key_prefix=$1 AND revoked_at IS NULL",
+    )
+    .bind(prefix)
+    .fetch_optional(&s.pool)
+    .await
+    .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let (key_id, org_id, hash, created_by) = row.ok_or(ApiError::Unauthorized)?;
+    if !verify_password(&b.api_key, &hash) {
+        return Err(ApiError::Unauthorized);
+    }
+    let owner = created_by.ok_or(ApiError::Unauthorized)?;
+    let user: Option<(String, String, bool, Option<uuid::Uuid>)> =
+        sqlx::query_as("SELECT email, role, is_active, organization_id FROM users WHERE id=$1")
+            .bind(owner)
+            .fetch_optional(&s.pool)
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let (email, role, active, user_org) = user.ok_or(ApiError::Unauthorized)?;
+    if !active || user_org != Some(org_id) {
+        return Err(ApiError::Unauthorized);
+    }
+    sqlx::query("UPDATE api_keys SET last_used_at=now() WHERE id=$1")
+        .bind(key_id)
+        .execute(&s.pool)
+        .await
+        .ok();
+    let auth = AuthUser {
+        user_id: owner,
+        email,
+        org_id,
+        role,
+    };
+    Ok(ok(serde_json::json!({
+        "access_token": issue_access(&s.cfg, &auth),
+        "token_type": "Bearer",
+        "expires_in": ACCESS_TTL_SECS,
+    })))
+}
+
 async fn list_users(
     State(s): State<AppState>,
     user: AuthUser,
@@ -594,6 +654,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/auth/refresh", post(refresh))
         .route("/auth/logout", post(logout))
         .route("/auth/logout-all", post(logout_all))
+        .route("/auth/api-key", post(api_key_exchange))
         .route("/auth/me", get(me))
         .route("/users", get(list_users))
         .route("/users/{id}", axum::routing::patch(patch_user))

@@ -107,6 +107,19 @@ if (droneId) {
 const ticket = await req("POST", "/ws/ticket", { token: admin });
 check("websocket ticket is issued", ticket.status === 200 && !!ticket.json?.data?.ticket, `got ${ticket.status}`);
 
+// ------------------------------------------------------- API key exchange
+const apiKeyCreate = await req("POST", "/api-keys", { token: admin, body: { name: `integration-${randomUUID().slice(0, 8)}` } });
+check("api key can be created", apiKeyCreate.status === 201 && !!apiKeyCreate.json?.data?.api_key, `got ${apiKeyCreate.status}`);
+const rawKey = apiKeyCreate.json?.data?.api_key;
+if (rawKey) {
+  const exchange = await req("POST", "/auth/api-key", { body: { api_key: rawKey } });
+  check("api key exchanges for an access token", exchange.status === 200 && !!exchange.json?.data?.access_token, `got ${exchange.status}`);
+  const keyMe = await req("GET", "/auth/me", { token: exchange.json?.data?.access_token });
+  check("api key token authenticates normal endpoints", keyMe.status === 200 && keyMe.json?.data?.email === ADMIN_EMAIL, `got ${keyMe.status}`);
+  const badKey = await req("POST", "/auth/api-key", { body: { api_key: "drone_bogus_bogus" } });
+  check("invalid api key is rejected", badKey.status === 401, `got ${badKey.status}`);
+}
+
 // ------------------------------------------- simulated command lifecycle
 if (droneId) {
   const cmd = await req("POST", `/drones/${droneId}/commands`, { token: admin, body: { command_type: "HOLD" } });

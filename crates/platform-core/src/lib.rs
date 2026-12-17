@@ -95,6 +95,9 @@ impl AppState {
             .max_connections(20)
             .connect(&cfg.database_url)
             .await?;
+        // Migrations are embedded at compile time. Cargo tracks existing
+        // migration files but NOT newly added ones, so after adding a .sql
+        // file every service must be rebuilt from a changed source tree.
         sqlx::migrate!("../../database/migrations")
             .run(&pool)
             .await?;
