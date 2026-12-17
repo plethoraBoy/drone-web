@@ -1,0 +1,10 @@
+# Keep LF line endings in the working tree on every platform. CRLF checkout
+# conversion changes embedded SQL migration bytes and breaks sqlx checksums.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.woff binary
+*.woff2 binary
