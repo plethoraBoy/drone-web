@@ -138,38 +138,38 @@ pub const AUTOPILOT_PX4: u8 = 12;
 /// Frames for ids not listed here cannot have their CRC verified.
 pub fn crc_extra(msgid: u32) -> Option<u8> {
     Some(match msgid {
-        0 => 50,     // HEARTBEAT
-        1 => 124,    // SYS_STATUS
-        11 => 89,    // SET_MODE
-        21 => 159,   // PARAM_REQUEST_LIST
-        22 => 220,   // PARAM_VALUE
-        23 => 168,   // PARAM_SET
-        24 => 24,    // GPS_RAW_INT
-        26 => 170,   // SCALED_IMU
-        30 => 39,    // ATTITUDE
-        33 => 104,   // GLOBAL_POSITION_INT
-        36 => 222,   // SERVO_OUTPUT_RAW
-        39 => 254,   // MISSION_ITEM
-        40 => 230,   // MISSION_REQUEST
-        42 => 28,    // MISSION_CURRENT
-        43 => 132,   // MISSION_REQUEST_LIST
-        44 => 221,   // MISSION_COUNT
-        47 => 153,   // MISSION_ACK
-        51 => 196,   // MISSION_REQUEST_INT
-        73 => 38,    // MISSION_ITEM_INT
-        74 => 20,    // VFR_HUD
-        76 => 152,   // COMMAND_LONG
-        77 => 143,   // COMMAND_ACK
-        147 => 154,  // BATTERY_STATUS
-        148 => 178,  // AUTOPILOT_VERSION
-        259 => 92,   // CAMERA_INFORMATION
-        265 => 26,   // MOUNT_ORIENTATION
-        269 => 109,  // VIDEO_STREAM_INFORMATION
-        280 => 70,   // GIMBAL_MANAGER_INFORMATION
-        283 => 74,   // GIMBAL_DEVICE_INFORMATION
-        193 => 71,   // EKF_STATUS_REPORT
-        285 => 137,  // GIMBAL_DEVICE_ATTITUDE_STATUS
-        375 => 251,  // ACTUATOR_OUTPUT_STATUS
+        0 => 50,    // HEARTBEAT
+        1 => 124,   // SYS_STATUS
+        11 => 89,   // SET_MODE
+        21 => 159,  // PARAM_REQUEST_LIST
+        22 => 220,  // PARAM_VALUE
+        23 => 168,  // PARAM_SET
+        24 => 24,   // GPS_RAW_INT
+        26 => 170,  // SCALED_IMU
+        30 => 39,   // ATTITUDE
+        33 => 104,  // GLOBAL_POSITION_INT
+        36 => 222,  // SERVO_OUTPUT_RAW
+        39 => 254,  // MISSION_ITEM
+        40 => 230,  // MISSION_REQUEST
+        42 => 28,   // MISSION_CURRENT
+        43 => 132,  // MISSION_REQUEST_LIST
+        44 => 221,  // MISSION_COUNT
+        47 => 153,  // MISSION_ACK
+        51 => 196,  // MISSION_REQUEST_INT
+        73 => 38,   // MISSION_ITEM_INT
+        74 => 20,   // VFR_HUD
+        76 => 152,  // COMMAND_LONG
+        77 => 143,  // COMMAND_ACK
+        147 => 154, // BATTERY_STATUS
+        148 => 178, // AUTOPILOT_VERSION
+        259 => 92,  // CAMERA_INFORMATION
+        265 => 26,  // MOUNT_ORIENTATION
+        269 => 109, // VIDEO_STREAM_INFORMATION
+        280 => 70,  // GIMBAL_MANAGER_INFORMATION
+        283 => 74,  // GIMBAL_DEVICE_INFORMATION
+        193 => 71,  // EKF_STATUS_REPORT
+        285 => 137, // GIMBAL_DEVICE_ATTITUDE_STATUS
+        375 => 251, // ACTUATOR_OUTPUT_STATUS
         _ => return None,
     })
 }
@@ -182,7 +182,8 @@ fn crc_accumulate(byte: u8, crc: u16) -> u16 {
 }
 
 pub fn crc_calculate(data: &[u8]) -> u16 {
-    data.iter().fold(0xFFFFu16, |crc, b| crc_accumulate(*b, crc))
+    data.iter()
+        .fold(0xFFFFu16, |crc, b| crc_accumulate(*b, crc))
 }
 
 fn crc_with_extra(header_and_payload: &[u8], extra: u8) -> u16 {
@@ -205,11 +206,27 @@ pub struct Frame {
 
 impl Frame {
     pub fn new_v2(sysid: u8, compid: u8, seq: u8, msgid: u32, payload: Vec<u8>) -> Self {
-        Self { version: 2, seq, sysid, compid, msgid, payload, crc_checked: None }
+        Self {
+            version: 2,
+            seq,
+            sysid,
+            compid,
+            msgid,
+            payload,
+            crc_checked: None,
+        }
     }
 
     pub fn new_v1(sysid: u8, compid: u8, seq: u8, msgid: u32, payload: Vec<u8>) -> Self {
-        Self { version: 1, seq, sysid, compid, msgid, payload, crc_checked: None }
+        Self {
+            version: 1,
+            seq,
+            sysid,
+            compid,
+            msgid,
+            payload,
+            crc_checked: None,
+        }
     }
 
     /// Serialize the frame (v2 unless constructed as v1). The payload is not
@@ -218,7 +235,14 @@ impl Frame {
         let extra = crc_extra(self.msgid).unwrap_or(0);
         let mut out = Vec::with_capacity(self.payload.len() + 22);
         if self.version == 1 {
-            out.extend_from_slice(&[MAGIC_V1, self.payload.len() as u8, self.seq, self.sysid, self.compid, self.msgid as u8]);
+            out.extend_from_slice(&[
+                MAGIC_V1,
+                self.payload.len() as u8,
+                self.seq,
+                self.sysid,
+                self.compid,
+                self.msgid as u8,
+            ]);
         } else {
             out.extend_from_slice(&[
                 MAGIC_V2,
@@ -283,7 +307,8 @@ impl Parser {
             b[5] as u32
         };
         let given_crc = u16::from_le_bytes([b[header + len], b[header + len + 1]]);
-        let crc_checked = crc_extra(msgid).map(|extra| crc_with_extra(&b[1..header + len], extra) == given_crc);
+        let crc_checked =
+            crc_extra(msgid).map(|extra| crc_with_extra(&b[1..header + len], extra) == given_crc);
         TryFrame::Complete {
             frame: Frame {
                 version: if v2 { 2 } else { 1 },
@@ -335,7 +360,9 @@ impl Parser {
                     let mut rescued = false;
                     if self.buf.len() > 1 {
                         if let Some(rel) = self.buf[1..].iter().position(|b| is_magic(*b)) {
-                            if let TryFrame::Complete { frame, .. } = Self::try_frame(&self.buf, rel + 1) {
+                            if let TryFrame::Complete { frame, .. } =
+                                Self::try_frame(&self.buf, rel + 1)
+                            {
                                 if frame.crc_checked == Some(true) {
                                     self.buf.drain(..rel + 1);
                                     rescued = true;
@@ -384,7 +411,9 @@ fn str_at(p: &[u8], off: usize, len: usize) -> String {
     if off >= end {
         return String::new();
     }
-    String::from_utf8_lossy(&p[off..end]).trim_end_matches(['\0', ' ']).to_string()
+    String::from_utf8_lossy(&p[off..end])
+        .trim_end_matches(['\0', ' '])
+        .to_string()
 }
 
 // ---------------------------------------------------------------- messages
@@ -410,7 +439,13 @@ impl Heartbeat {
     }
     pub fn encode(&self) -> Vec<u8> {
         let mut out = self.custom_mode.to_le_bytes().to_vec();
-        out.extend_from_slice(&[self.mav_type, self.autopilot, self.base_mode, self.system_status, self.mavlink_version]);
+        out.extend_from_slice(&[
+            self.mav_type,
+            self.autopilot,
+            self.base_mode,
+            self.system_status,
+            self.mavlink_version,
+        ]);
         out
     }
     pub fn armed(&self) -> bool {
@@ -488,7 +523,11 @@ impl GlobalPositionInt {
             vx_ms: i16_at(p, 20)? as f64 / 100.0,
             vy_ms: i16_at(p, 22)? as f64 / 100.0,
             vz_ms: i16_at(p, 24)? as f64 / 100.0,
-            heading_deg: if hdg == u16::MAX || hdg > 35999 { None } else { Some(hdg as f64 / 100.0) },
+            heading_deg: if hdg == u16::MAX || hdg > 35999 {
+                None
+            } else {
+                Some(hdg as f64 / 100.0)
+            },
         })
     }
 }
@@ -562,7 +601,11 @@ impl BatteryStatus {
             voltages_mv: voltages,
             voltages_ext_mv: voltages_ext,
             current_a: i16_at(p, 30)? as f64 / 100.0,
-            remaining_pct: if remaining < 0 { None } else { Some(remaining as f64) },
+            remaining_pct: if remaining < 0 {
+                None
+            } else {
+                Some(remaining as f64)
+            },
             current_consumed_mah: i32_at(p, 0)?,
             energy_consumed: i32_at(p, 4)?,
             time_remaining_s: i32_at(p, 36).unwrap_or(-1),
@@ -610,7 +653,11 @@ impl SysStatus {
         Some(Self {
             voltage_v: u16_at(p, 14)? as f64 / 1000.0,
             current_a: i16_at(p, 16)? as f64 / 100.0,
-            remaining_pct: if remaining < 0 { None } else { Some(remaining as f64) },
+            remaining_pct: if remaining < 0 {
+                None
+            } else {
+                Some(remaining as f64)
+            },
             load: u16_at(p, 12)?,
             sensors_present: u32_at(p, 0)?,
             sensors_enabled: u32_at(p, 4)?,
@@ -678,7 +725,11 @@ impl ServoOutputRaw {
         for (i, s) in servo_us.iter_mut().skip(8).enumerate() {
             *s = u16_at(p, 21 + i * 2).unwrap_or(0);
         }
-        Some(Self { time_usec: u32_at(p, 0)?, port: u8_at(p, 20)?, servo_us })
+        Some(Self {
+            time_usec: u32_at(p, 0)?,
+            port: u8_at(p, 20)?,
+            servo_us,
+        })
     }
 }
 
@@ -814,10 +865,20 @@ impl GimbalDeviceAttitudeStatus {
     }
     /// (roll, pitch, yaw) in degrees from the attitude quaternion.
     pub fn euler_deg(&self) -> (f64, f64, f64) {
-        let (w, x, y, z) = (self.q[0] as f64, self.q[1] as f64, self.q[2] as f64, self.q[3] as f64);
-        let roll = (2.0 * (w * x + y * z)).atan2(1.0 - 2.0 * (x * x + y * y)).to_degrees();
+        let (w, x, y, z) = (
+            self.q[0] as f64,
+            self.q[1] as f64,
+            self.q[2] as f64,
+            self.q[3] as f64,
+        );
+        let roll = (2.0 * (w * x + y * z))
+            .atan2(1.0 - 2.0 * (x * x + y * y))
+            .to_degrees();
         let pitch = (2.0 * (w * y - z * x)).clamp(-1.0, 1.0).asin().to_degrees();
-        let yaw = (2.0 * (w * z + x * y)).atan2(1.0 - 2.0 * (y * y + z * z)).to_degrees().rem_euclid(360.0);
+        let yaw = (2.0 * (w * z + x * y))
+            .atan2(1.0 - 2.0 * (y * y + z * z))
+            .to_degrees()
+            .rem_euclid(360.0);
         (roll, pitch, yaw)
     }
 }
@@ -922,7 +983,11 @@ impl ActuatorOutputStatus {
         for (i, v) in actuator.iter_mut().enumerate() {
             *v = f32_at(p, 12 + i * 4).unwrap_or(0.0);
         }
-        Some(Self { time_usec: u64_at(p, 0)?, active: u32_at(p, 8)?, actuator })
+        Some(Self {
+            time_usec: u64_at(p, 0)?,
+            active: u32_at(p, 8)?,
+            actuator,
+        })
     }
 }
 
@@ -1058,7 +1123,11 @@ pub struct SetMode {
 }
 impl SetMode {
     pub fn decode(p: &[u8]) -> Option<Self> {
-        Some(Self { custom_mode: u32_at(p, 0)?, target_system: u8_at(p, 4)?, base_mode: u8_at(p, 5)? })
+        Some(Self {
+            custom_mode: u32_at(p, 0)?,
+            target_system: u8_at(p, 4)?,
+            base_mode: u8_at(p, 5)?,
+        })
     }
     pub fn encode_payload(&self) -> Vec<u8> {
         let mut out = self.custom_mode.to_le_bytes().to_vec();
@@ -1183,10 +1252,22 @@ impl ParamSet {
         out
     }
     pub fn float(param_id: &str, value: f32, target_system: u8, target_component: u8) -> Self {
-        Self { param_id: param_id.to_string(), value_bits: value.to_bits(), param_type: PARAM_TYPE_REAL32, target_system, target_component }
+        Self {
+            param_id: param_id.to_string(),
+            value_bits: value.to_bits(),
+            param_type: PARAM_TYPE_REAL32,
+            target_system,
+            target_component,
+        }
     }
     pub fn int(param_id: &str, value: i32, target_system: u8, target_component: u8) -> Self {
-        Self { param_id: param_id.to_string(), value_bits: value as u32, param_type: PARAM_TYPE_INT32, target_system, target_component }
+        Self {
+            param_id: param_id.to_string(),
+            value_bits: value as u32,
+            param_type: PARAM_TYPE_INT32,
+            target_system,
+            target_component,
+        }
     }
 }
 
@@ -1200,7 +1281,11 @@ pub struct MissionRequest {
 }
 impl MissionRequest {
     pub fn decode(p: &[u8]) -> Option<Self> {
-        Some(Self { seq: u16_at(p, 0)?, target_system: u8_at(p, 2)?, target_component: u8_at(p, 3)? })
+        Some(Self {
+            seq: u16_at(p, 0)?,
+            target_system: u8_at(p, 2)?,
+            target_component: u8_at(p, 3)?,
+        })
     }
     pub fn encode_payload(&self) -> Vec<u8> {
         let mut out = self.seq.to_le_bytes().to_vec();
@@ -1213,8 +1298,13 @@ impl MissionRequest {
 /// latitude/longitude (int32) and altitude in metres (float).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MissionItemInt {
-    pub param1: f32, pub param2: f32, pub param3: f32, pub param4: f32,
-    pub x: i32, pub y: i32, pub z: f32,
+    pub param1: f32,
+    pub param2: f32,
+    pub param3: f32,
+    pub param4: f32,
+    pub x: i32,
+    pub y: i32,
+    pub z: f32,
     pub seq: u16,
     pub command: u16,
     pub target_system: u8,
@@ -1225,9 +1315,19 @@ pub struct MissionItemInt {
 }
 impl MissionItemInt {
     /// A plain GLOBAL_RELATIVE_ALT_INT waypoint at seq.
-    pub fn waypoint(seq: u16, lat: f64, lng: f64, alt_m: f64, target_system: u8, target_component: u8) -> Self {
+    pub fn waypoint(
+        seq: u16,
+        lat: f64,
+        lng: f64,
+        alt_m: f64,
+        target_system: u8,
+        target_component: u8,
+    ) -> Self {
         Self {
-            param1: 0.0, param2: 0.0, param3: 0.0, param4: 0.0,
+            param1: 0.0,
+            param2: 0.0,
+            param3: 0.0,
+            param4: 0.0,
             x: (lat * 1e7).round() as i32,
             y: (lng * 1e7).round() as i32,
             z: alt_m as f32,
@@ -1240,13 +1340,20 @@ impl MissionItemInt {
             autocontinue: 1,
         }
     }
-    pub fn lat(&self) -> f64 { self.x as f64 / 1e7 }
-    pub fn lng(&self) -> f64 { self.y as f64 / 1e7 }
+    pub fn lat(&self) -> f64 {
+        self.x as f64 / 1e7
+    }
+    pub fn lng(&self) -> f64 {
+        self.y as f64 / 1e7
+    }
 
     /// Convert a legacy float MISSION_ITEM into the INT representation.
     pub fn from_float(it: &MissionItem) -> Self {
         Self {
-            param1: it.param1, param2: it.param2, param3: it.param3, param4: it.param4,
+            param1: it.param1,
+            param2: it.param2,
+            param3: it.param3,
+            param4: it.param4,
             x: (it.x as f64 * 1e7).round() as i32,
             y: (it.y as f64 * 1e7).round() as i32,
             z: it.z,
@@ -1262,22 +1369,39 @@ impl MissionItemInt {
 
     pub fn decode(p: &[u8]) -> Option<Self> {
         Some(Self {
-            param1: f32_at(p, 0)?, param2: f32_at(p, 4)?, param3: f32_at(p, 8)?, param4: f32_at(p, 12)?,
-            x: i32_at(p, 16)?, y: i32_at(p, 20)?, z: f32_at(p, 24)?,
-            seq: u16_at(p, 28)?, command: u16_at(p, 30)?,
-            target_system: u8_at(p, 32)?, target_component: u8_at(p, 33)?,
-            frame: u8_at(p, 34)?, current: u8_at(p, 35)?, autocontinue: u8_at(p, 36)?,
+            param1: f32_at(p, 0)?,
+            param2: f32_at(p, 4)?,
+            param3: f32_at(p, 8)?,
+            param4: f32_at(p, 12)?,
+            x: i32_at(p, 16)?,
+            y: i32_at(p, 20)?,
+            z: f32_at(p, 24)?,
+            seq: u16_at(p, 28)?,
+            command: u16_at(p, 30)?,
+            target_system: u8_at(p, 32)?,
+            target_component: u8_at(p, 33)?,
+            frame: u8_at(p, 34)?,
+            current: u8_at(p, 35)?,
+            autocontinue: u8_at(p, 36)?,
         })
     }
     pub fn encode_payload(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(38);
-        for v in [self.param1, self.param2, self.param3, self.param4] { put_f32(&mut out, v); }
+        for v in [self.param1, self.param2, self.param3, self.param4] {
+            put_f32(&mut out, v);
+        }
         out.extend_from_slice(&self.x.to_le_bytes());
         out.extend_from_slice(&self.y.to_le_bytes());
         put_f32(&mut out, self.z);
         out.extend_from_slice(&self.seq.to_le_bytes());
         out.extend_from_slice(&self.command.to_le_bytes());
-        out.extend_from_slice(&[self.target_system, self.target_component, self.frame, self.current, self.autocontinue]);
+        out.extend_from_slice(&[
+            self.target_system,
+            self.target_component,
+            self.frame,
+            self.current,
+            self.autocontinue,
+        ]);
         out.push(0); // mission_type extension = 0
         out
     }
@@ -1286,8 +1410,13 @@ impl MissionItemInt {
 /// MISSION_ITEM (39): the MAVLink 1 / float variant of MISSION_ITEM_INT.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MissionItem {
-    pub param1: f32, pub param2: f32, pub param3: f32, pub param4: f32,
-    pub x: f32, pub y: f32, pub z: f32,
+    pub param1: f32,
+    pub param2: f32,
+    pub param3: f32,
+    pub param4: f32,
+    pub x: f32,
+    pub y: f32,
+    pub z: f32,
     pub seq: u16,
     pub command: u16,
     pub target_system: u8,
@@ -1299,19 +1428,44 @@ pub struct MissionItem {
 impl MissionItem {
     pub fn decode(p: &[u8]) -> Option<Self> {
         Some(Self {
-            param1: f32_at(p, 0)?, param2: f32_at(p, 4)?, param3: f32_at(p, 8)?, param4: f32_at(p, 12)?,
-            x: f32_at(p, 16)?, y: f32_at(p, 20)?, z: f32_at(p, 24)?,
-            seq: u16_at(p, 28)?, command: u16_at(p, 30)?,
-            target_system: u8_at(p, 32)?, target_component: u8_at(p, 33)?,
-            frame: u8_at(p, 34)?, current: u8_at(p, 35)?, autocontinue: u8_at(p, 36)?,
+            param1: f32_at(p, 0)?,
+            param2: f32_at(p, 4)?,
+            param3: f32_at(p, 8)?,
+            param4: f32_at(p, 12)?,
+            x: f32_at(p, 16)?,
+            y: f32_at(p, 20)?,
+            z: f32_at(p, 24)?,
+            seq: u16_at(p, 28)?,
+            command: u16_at(p, 30)?,
+            target_system: u8_at(p, 32)?,
+            target_component: u8_at(p, 33)?,
+            frame: u8_at(p, 34)?,
+            current: u8_at(p, 35)?,
+            autocontinue: u8_at(p, 36)?,
         })
     }
     pub fn encode_payload(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(38);
-        for v in [self.param1, self.param2, self.param3, self.param4, self.x, self.y, self.z] { put_f32(&mut out, v); }
+        for v in [
+            self.param1,
+            self.param2,
+            self.param3,
+            self.param4,
+            self.x,
+            self.y,
+            self.z,
+        ] {
+            put_f32(&mut out, v);
+        }
         out.extend_from_slice(&self.seq.to_le_bytes());
         out.extend_from_slice(&self.command.to_le_bytes());
-        out.extend_from_slice(&[self.target_system, self.target_component, self.frame, self.current, self.autocontinue]);
+        out.extend_from_slice(&[
+            self.target_system,
+            self.target_component,
+            self.frame,
+            self.current,
+            self.autocontinue,
+        ]);
         out.push(0); // mission_type extension = 0
         out
     }
@@ -1326,12 +1480,18 @@ pub struct MissionAck {
 }
 impl MissionAck {
     pub fn decode(p: &[u8]) -> Option<Self> {
-        Some(Self { target_system: u8_at(p, 0)?, target_component: u8_at(p, 1)?, ack_type: u8_at(p, 2)? })
+        Some(Self {
+            target_system: u8_at(p, 0)?,
+            target_component: u8_at(p, 1)?,
+            ack_type: u8_at(p, 2)?,
+        })
     }
     pub fn encode_payload(&self) -> Vec<u8> {
         vec![self.target_system, self.target_component, self.ack_type, 0]
     }
-    pub fn result_label(&self) -> &'static str { mission_result_label(self.ack_type) }
+    pub fn result_label(&self) -> &'static str {
+        mission_result_label(self.ack_type)
+    }
 }
 
 // ---------------------------------------------------------------- events
@@ -1347,7 +1507,10 @@ pub enum MavEvent {
     MissionCurrent(u16),
     CommandAck(CommandAck),
     /// Vehicle asked for one mission item (upload exchange).
-    MissionRequest { seq: u16, wants_int: bool },
+    MissionRequest {
+        seq: u16,
+        wants_int: bool,
+    },
     /// Vehicle finished a mission exchange with its verdict.
     MissionAck(MissionAck),
     AutopilotVersion(AutopilotVersion),
@@ -1584,7 +1747,10 @@ impl MavState {
             }
             MSG_MISSION_REQUEST | MSG_MISSION_REQUEST_INT => {
                 let r = MissionRequest::decode(&f.payload)?;
-                MavEvent::MissionRequest { seq: r.seq, wants_int: f.msgid == MSG_MISSION_REQUEST_INT }
+                MavEvent::MissionRequest {
+                    seq: r.seq,
+                    wants_int: f.msgid == MSG_MISSION_REQUEST_INT,
+                }
             }
             MSG_MISSION_ACK => MavEvent::MissionAck(MissionAck::decode(&f.payload)?),
             MSG_AUTOPILOT_VERSION => {
@@ -1797,28 +1963,96 @@ pub fn command_for(ctype: &str, payload: &serde_json::Value) -> Option<(u16, [f3
     let lng = f("lng").or_else(|| f("lon")).or_else(|| f("longitude"));
     let alt = f("altitude").or_else(|| f("alt")).unwrap_or(30.0);
     match ctype {
-        "ARM" => Some((MAV_CMD_COMPONENT_ARM_DISARM, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
-        "DISARM" => Some((MAV_CMD_COMPONENT_ARM_DISARM, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
-        "TAKEOFF" => Some((MAV_CMD_NAV_TAKEOFF, [0.0, 0.0, 0.0, 0.0, lat.unwrap_or(0.0), lng.unwrap_or(0.0), alt])),
-        "LAND" => Some((MAV_CMD_NAV_LAND, [0.0, 0.0, 0.0, 0.0, lat.unwrap_or(0.0), lng.unwrap_or(0.0), 0.0])),
+        "ARM" => Some((
+            MAV_CMD_COMPONENT_ARM_DISARM,
+            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        )),
+        "DISARM" => Some((
+            MAV_CMD_COMPONENT_ARM_DISARM,
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        )),
+        "TAKEOFF" => Some((
+            MAV_CMD_NAV_TAKEOFF,
+            [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                lat.unwrap_or(0.0),
+                lng.unwrap_or(0.0),
+                alt,
+            ],
+        )),
+        "LAND" => Some((
+            MAV_CMD_NAV_LAND,
+            [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                lat.unwrap_or(0.0),
+                lng.unwrap_or(0.0),
+                0.0,
+            ],
+        )),
         "RETURN_TO_HOME" => Some((MAV_CMD_NAV_RETURN_TO_LAUNCH, [0.0; 7])),
         "HOLD" => Some((MAV_CMD_NAV_LOITER_UNLIM, [0.0; 7])),
-        "GOTO" => Some((MAV_CMD_DO_REPOSITION, [-1.0, 0.0, 0.0, 0.0, lat?, lng?, alt])),
+        "GOTO" => Some((
+            MAV_CMD_DO_REPOSITION,
+            [-1.0, 0.0, 0.0, 0.0, lat?, lng?, alt],
+        )),
         "MISSION_START" => Some((MAV_CMD_MISSION_START, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
-        "MISSION_PAUSE" => Some((MAV_CMD_DO_PAUSE_CONTINUE, [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
-        "MISSION_RESUME" => Some((MAV_CMD_DO_PAUSE_CONTINUE, [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
+        "MISSION_PAUSE" => Some((
+            MAV_CMD_DO_PAUSE_CONTINUE,
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        )),
+        "MISSION_RESUME" => Some((
+            MAV_CMD_DO_PAUSE_CONTINUE,
+            [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        )),
         // --- payload bus: cameras ---
         "CAMERA" | "CAMERA_START" => Some((
             MAV_CMD_IMAGE_START_CAPTURE,
-            [f("interval_s").or_else(|| f("interval")).unwrap_or(0.0), f("count").unwrap_or(0.0), 0.0, 0.0, 0.0, 0.0, 0.0],
+            [
+                f("interval_s").or_else(|| f("interval")).unwrap_or(0.0),
+                f("count").unwrap_or(0.0),
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
         )),
         "CAMERA_STOP" => Some((MAV_CMD_IMAGE_STOP_CAPTURE, [0.0; 7])),
-        "VIDEO_START" => Some((MAV_CMD_VIDEO_START_CAPTURE, [f("stream_id").unwrap_or(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
-        "VIDEO_STOP" => Some((MAV_CMD_VIDEO_STOP_CAPTURE, [f("stream_id").unwrap_or(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
-        "CAMERA_TRIGGER" => Some((MAV_CMD_DO_TRIGGER_CONTROL, [f("enabled").unwrap_or(1.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
+        "VIDEO_START" => Some((
+            MAV_CMD_VIDEO_START_CAPTURE,
+            [f("stream_id").unwrap_or(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        )),
+        "VIDEO_STOP" => Some((
+            MAV_CMD_VIDEO_STOP_CAPTURE,
+            [f("stream_id").unwrap_or(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        )),
+        "CAMERA_TRIGGER" => Some((
+            MAV_CMD_DO_TRIGGER_CONTROL,
+            [f("enabled").unwrap_or(1.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        )),
         "REQUEST_CAMERA_INFO" => Some((MAV_CMD_REQUEST_CAMERA_INFORMATION, [0.0; 7])),
-        "REQUEST_VIDEO_INFO" => Some((MAV_CMD_REQUEST_MESSAGE, [MSG_VIDEO_STREAM_INFORMATION as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
-        "REQUEST_MESSAGE" => Some((MAV_CMD_REQUEST_MESSAGE, [f("message_id")?, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])),
+        "REQUEST_VIDEO_INFO" => Some((
+            MAV_CMD_REQUEST_MESSAGE,
+            [
+                MSG_VIDEO_STREAM_INFORMATION as f32,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+        )),
+        "REQUEST_MESSAGE" => Some((
+            MAV_CMD_REQUEST_MESSAGE,
+            [f("message_id")?, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        )),
         // --- payload bus: gimbals / mounts ---
         // DO_MOUNT_CONTROL params: pitch, roll, yaw, yaw_absolute (1 = earth frame).
         "GIMBAL_POINT" => Some((
@@ -1828,25 +2062,66 @@ pub fn command_for(ctype: &str, payload: &serde_json::Value) -> Option<(u16, [f3
                 f("roll_deg").or_else(|| f("roll")).unwrap_or(0.0),
                 f("yaw_deg").or_else(|| f("yaw")).unwrap_or(0.0),
                 f("yaw_absolute").unwrap_or(1.0),
-                0.0, 0.0, 0.0,
+                0.0,
+                0.0,
+                0.0,
             ],
         )),
-        "GIMBAL_HOME" => Some((MAV_CMD_DO_MOUNT_CONTROL, [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])),
+        "GIMBAL_HOME" => Some((
+            MAV_CMD_DO_MOUNT_CONTROL,
+            [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+        )),
         // --- payload bus: actuators / grippers ---
-        "ACTUATOR_SET" => Some((MAV_CMD_DO_SET_SERVO, [f("instance")?, f("pwm_us").or_else(|| f("pwm"))?, 0.0, 0.0, 0.0, 0.0, 0.0])),
+        "ACTUATOR_SET" => Some((
+            MAV_CMD_DO_SET_SERVO,
+            [
+                f("instance")?,
+                f("pwm_us").or_else(|| f("pwm"))?,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+        )),
         "ACTUATOR_REPEAT" => Some((
             MAV_CMD_DO_REPEAT_SERVO,
-            [f("instance")?, f("pwm_us").or_else(|| f("pwm"))?, f("count").unwrap_or(0.0), f("period_ms").unwrap_or(500.0), 0.0, 0.0, 0.0],
+            [
+                f("instance")?,
+                f("pwm_us").or_else(|| f("pwm"))?,
+                f("count").unwrap_or(0.0),
+                f("period_ms").unwrap_or(500.0),
+                0.0,
+                0.0,
+                0.0,
+            ],
         )),
-        "GRIPPER" => Some((MAV_CMD_DO_GRIPPER, [f("action").unwrap_or(1.0), f("gripper_id").unwrap_or(1.0), 0.0, 0.0, 0.0, 0.0, 0.0])),
+        "GRIPPER" => Some((
+            MAV_CMD_DO_GRIPPER,
+            [
+                f("action").unwrap_or(1.0),
+                f("gripper_id").unwrap_or(1.0),
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+        )),
         // --- FMU mode ---
         "SET_MODE" => {
             let (base, custom) = if let Some(cm) = f("custom_mode") {
                 (f("base_mode").unwrap_or(1.0), cm)
             } else if let Some(name) = payload.get("mode").and_then(|v| v.as_str()) {
                 let main = match name.to_uppercase().as_str() {
-                    "MANUAL" => 1.0, "ALTCTL" => 2.0, "POSCTL" => 3.0, "AUTO" => 4.0,
-                    "ACRO" => 5.0, "OFFBOARD" => 6.0, "STABILIZED" => 7.0, "RATTITUDE" => 8.0,
+                    "MANUAL" => 1.0,
+                    "ALTCTL" => 2.0,
+                    "POSCTL" => 3.0,
+                    "AUTO" => 4.0,
+                    "ACRO" => 5.0,
+                    "OFFBOARD" => 6.0,
+                    "STABILIZED" => 7.0,
+                    "RATTITUDE" => 8.0,
                     _ => return None,
                 };
                 let sub = f("submode").unwrap_or(0.0);
@@ -1881,34 +2156,84 @@ pub fn ardupilot_set_mode_params(payload: &serde_json::Value, vehicle: &str) -> 
 }
 
 /// Build a COMMAND_LONG frame addressed to a vehicle.
-pub fn command_long_frame(sysid: u8, compid: u8, seq: u8, command: u16, params: [f32; 7], confirmation: u8) -> Frame {
-    let cl = CommandLong { command, params, target_system: sysid, target_component: compid, confirmation };
+pub fn command_long_frame(
+    sysid: u8,
+    compid: u8,
+    seq: u8,
+    command: u16,
+    params: [f32; 7],
+    confirmation: u8,
+) -> Frame {
+    let cl = CommandLong {
+        command,
+        params,
+        target_system: sysid,
+        target_component: compid,
+        confirmation,
+    };
     Frame::new_v2(255, 190, seq, MSG_COMMAND_LONG, cl.encode_payload())
 }
 
 // ---------------------------------------------------------------- mission upload frames
 /// MISSION_COUNT frame (mission_type 0 = mission, 1 = fence, 2 = rally).
-pub fn mission_count_frame(seq: u8, target_system: u8, target_component: u8, count: u16, mission_type: u8) -> Frame {
-    let mc = MissionCount { count, target_system, target_component, mission_type };
+pub fn mission_count_frame(
+    seq: u8,
+    target_system: u8,
+    target_component: u8,
+    count: u16,
+    mission_type: u8,
+) -> Frame {
+    let mc = MissionCount {
+        count,
+        target_system,
+        target_component,
+        mission_type,
+    };
     Frame::new_v2(255, 190, seq, MSG_MISSION_COUNT, mc.encode_payload())
 }
 
 /// MISSION_REQUEST_LIST frame: ask the vehicle for its stored mission.
-pub fn mission_request_list_frame(seq: u8, target_system: u8, target_component: u8, mission_type: u8) -> Frame {
-    let rl = MissionRequestList { target_system, target_component, mission_type };
+pub fn mission_request_list_frame(
+    seq: u8,
+    target_system: u8,
+    target_component: u8,
+    mission_type: u8,
+) -> Frame {
+    let rl = MissionRequestList {
+        target_system,
+        target_component,
+        mission_type,
+    };
     Frame::new_v2(255, 190, seq, MSG_MISSION_REQUEST_LIST, rl.encode_payload())
 }
 
 /// MISSION_REQUEST[_INT] frame: ask the vehicle for one item (download).
-pub fn mission_request_frame(seq: u8, target_system: u8, target_component: u8, item_seq: u16, int: bool) -> Frame {
-    let r = MissionRequest { seq: item_seq, target_system, target_component };
-    let msgid = if int { MSG_MISSION_REQUEST_INT } else { MSG_MISSION_REQUEST };
+pub fn mission_request_frame(
+    seq: u8,
+    target_system: u8,
+    target_component: u8,
+    item_seq: u16,
+    int: bool,
+) -> Frame {
+    let r = MissionRequest {
+        seq: item_seq,
+        target_system,
+        target_component,
+    };
+    let msgid = if int {
+        MSG_MISSION_REQUEST_INT
+    } else {
+        MSG_MISSION_REQUEST
+    };
     Frame::new_v2(255, 190, seq, msgid, r.encode_payload())
 }
 
 /// PARAM_REQUEST_LIST frame: ask the FMU to stream all parameters.
 pub fn param_request_list_frame(seq: u8, target_system: u8, target_component: u8) -> Frame {
-    let rl = ParamRequestList { target_system, target_component };
+    let rl = ParamRequestList {
+        target_system,
+        target_component,
+    };
     Frame::new_v2(255, 190, seq, MSG_PARAM_REQUEST_LIST, rl.encode_payload())
 }
 
@@ -1918,7 +2243,11 @@ pub fn param_set_frame(seq: u8, set: &ParamSet) -> Frame {
 }
 
 pub fn mission_ack_frame(seq: u8, target_system: u8, target_component: u8, result: u8) -> Frame {
-    let ma = MissionAck { target_system, target_component, ack_type: result };
+    let ma = MissionAck {
+        target_system,
+        target_component,
+        ack_type: result,
+    };
     Frame::new_v2(255, 190, seq, MSG_MISSION_ACK, ma.encode_payload())
 }
 
@@ -1930,11 +2259,20 @@ pub fn mission_item_int_frame(seq: u8, item: &MissionItemInt) -> Frame {
 /// legacy MISSION_REQUEST message instead of MISSION_REQUEST_INT.
 pub fn mission_item_frame(seq: u8, item: &MissionItemInt) -> Frame {
     let mi = MissionItem {
-        param1: item.param1, param2: item.param2, param3: item.param3, param4: item.param4,
-        x: item.lat() as f32, y: item.lng() as f32, z: item.z,
-        seq: item.seq, command: item.command,
-        target_system: item.target_system, target_component: item.target_component,
-        frame: MAV_FRAME_GLOBAL_RELATIVE_ALT, current: item.current, autocontinue: item.autocontinue,
+        param1: item.param1,
+        param2: item.param2,
+        param3: item.param3,
+        param4: item.param4,
+        x: item.lat() as f32,
+        y: item.lng() as f32,
+        z: item.z,
+        seq: item.seq,
+        command: item.command,
+        target_system: item.target_system,
+        target_component: item.target_component,
+        frame: MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        current: item.current,
+        autocontinue: item.autocontinue,
     };
     Frame::new_v2(255, 190, seq, MSG_MISSION_ITEM, mi.encode_payload())
 }
@@ -1950,7 +2288,11 @@ pub enum MissionUploadStep {
     /// Send MISSION_ACK (the exchange is over).
     SendAck { result: u8 },
     /// The exchange finished (accepted or failed).
-    Finished { accepted: bool, result: u8, reason: String },
+    Finished {
+        accepted: bool,
+        result: u8,
+        reason: String,
+    },
     /// Nothing to do.
     Wait,
 }
@@ -1977,23 +2319,56 @@ impl MissionUpload {
         for (i, it) in items.iter_mut().enumerate() {
             it.seq = i as u16;
         }
-        Self { items, target_system, target_component, mission_type: 0, last_request: None, retries: 0, max_retries: 3, outcome: None }
+        Self {
+            items,
+            target_system,
+            target_component,
+            mission_type: 0,
+            last_request: None,
+            retries: 0,
+            max_retries: 3,
+            outcome: None,
+        }
     }
 
-    pub fn max_retries(mut self, n: u8) -> Self { self.max_retries = n; self }
+    pub fn max_retries(mut self, n: u8) -> Self {
+        self.max_retries = n;
+        self
+    }
     /// MAV_MISSION_TYPE: 0 = mission (default), 1 = fence, 2 = rally.
-    pub fn with_mission_type(mut self, t: u8) -> Self { self.mission_type = t; self }
-    pub fn mission_type(&self) -> u8 { self.mission_type }
-    pub fn count(&self) -> u16 { self.items.len() as u16 }
-    pub fn target_system(&self) -> u8 { self.target_system }
-    pub fn target_component(&self) -> u8 { self.target_component }
-    pub fn item(&self, seq: u16) -> Option<&MissionItemInt> { self.items.get(seq as usize) }
-    pub fn is_finished(&self) -> bool { self.outcome.is_some() }
-    pub fn outcome(&self) -> Option<&(bool, u8, String)> { self.outcome.as_ref() }
+    pub fn with_mission_type(mut self, t: u8) -> Self {
+        self.mission_type = t;
+        self
+    }
+    pub fn mission_type(&self) -> u8 {
+        self.mission_type
+    }
+    pub fn count(&self) -> u16 {
+        self.items.len() as u16
+    }
+    pub fn target_system(&self) -> u8 {
+        self.target_system
+    }
+    pub fn target_component(&self) -> u8 {
+        self.target_component
+    }
+    pub fn item(&self, seq: u16) -> Option<&MissionItemInt> {
+        self.items.get(seq as usize)
+    }
+    pub fn is_finished(&self) -> bool {
+        self.outcome.is_some()
+    }
+    pub fn outcome(&self) -> Option<&(bool, u8, String)> {
+        self.outcome.as_ref()
+    }
 
     fn finish(&mut self, accepted: bool, result: u8, reason: String) -> MissionUploadStep {
         self.outcome = Some((accepted, result, reason.clone()));
-        MissionUploadStep::Finished { accepted, result, reason }
+        MissionUploadStep::Finished {
+            accepted,
+            result,
+            reason,
+        }
     }
 
     /// Kick off the exchange.
@@ -2001,7 +2376,9 @@ impl MissionUpload {
         if self.items.is_empty() {
             return self.finish(false, MAV_MISSION_ERROR, "mission has no items".into());
         }
-        MissionUploadStep::SendCount { count: self.count() }
+        MissionUploadStep::SendCount {
+            count: self.count(),
+        }
     }
 
     /// Feed one decoded vehicle event.
@@ -2014,11 +2391,16 @@ impl MissionUpload {
                 if *seq as usize >= self.items.len() {
                     let reason = format!("vehicle requested invalid sequence {seq}");
                     self.outcome = Some((false, MAV_MISSION_INVALID_SEQUENCE, reason));
-                    return MissionUploadStep::SendAck { result: MAV_MISSION_INVALID_SEQUENCE };
+                    return MissionUploadStep::SendAck {
+                        result: MAV_MISSION_INVALID_SEQUENCE,
+                    };
                 }
                 self.last_request = Some((*seq, *wants_int));
                 self.retries = 0;
-                MissionUploadStep::SendItem { seq: *seq, int: *wants_int }
+                MissionUploadStep::SendItem {
+                    seq: *seq,
+                    int: *wants_int,
+                }
             }
             MavEvent::MissionAck(ack) => {
                 let accepted = ack.ack_type == MAV_MISSION_ACCEPTED;
@@ -2040,7 +2422,9 @@ impl MissionUpload {
         self.retries += 1;
         match self.last_request {
             Some((seq, int)) => MissionUploadStep::SendItem { seq, int },
-            None => MissionUploadStep::SendCount { count: self.count() },
+            None => MissionUploadStep::SendCount {
+                count: self.count(),
+            },
         }
     }
 }
@@ -2052,11 +2436,21 @@ pub enum MissionDownloadStep {
     /// Send MISSION_REQUEST_LIST.
     SendRequestList,
     /// Ask for item `seq` (MISSION_REQUEST_INT when `int`).
-    SendRequest { seq: u16, int: bool },
+    SendRequest {
+        seq: u16,
+        int: bool,
+    },
     /// Send MISSION_ACK with the download verdict.
-    SendAck { result: u8 },
+    SendAck {
+        result: u8,
+    },
     /// Exchange finished; `items` holds everything received (may be partial).
-    Finished { accepted: bool, result: u8, reason: String, items: Vec<MissionItemInt> },
+    Finished {
+        accepted: bool,
+        result: u8,
+        reason: String,
+        items: Vec<MissionItemInt>,
+    },
     Wait,
 }
 
@@ -2079,18 +2473,40 @@ pub struct MissionDownload {
 impl MissionDownload {
     pub fn new(target_system: u8, target_component: u8) -> Self {
         Self {
-            target_system, target_component, mission_type: 0,
-            expected: None, awaiting: 0, items: Vec::new(),
-            retries: 0, max_retries: 3, outcome: None,
+            target_system,
+            target_component,
+            mission_type: 0,
+            expected: None,
+            awaiting: 0,
+            items: Vec::new(),
+            retries: 0,
+            max_retries: 3,
+            outcome: None,
         }
     }
-    pub fn with_mission_type(mut self, t: u8) -> Self { self.mission_type = t; self }
-    pub fn max_retries(mut self, n: u8) -> Self { self.max_retries = n; self }
-    pub fn target_system(&self) -> u8 { self.target_system }
-    pub fn target_component(&self) -> u8 { self.target_component }
-    pub fn mission_type(&self) -> u8 { self.mission_type }
-    pub fn expected(&self) -> Option<u16> { self.expected }
-    pub fn is_finished(&self) -> bool { self.outcome.is_some() }
+    pub fn with_mission_type(mut self, t: u8) -> Self {
+        self.mission_type = t;
+        self
+    }
+    pub fn max_retries(mut self, n: u8) -> Self {
+        self.max_retries = n;
+        self
+    }
+    pub fn target_system(&self) -> u8 {
+        self.target_system
+    }
+    pub fn target_component(&self) -> u8 {
+        self.target_component
+    }
+    pub fn mission_type(&self) -> u8 {
+        self.mission_type
+    }
+    pub fn expected(&self) -> Option<u16> {
+        self.expected
+    }
+    pub fn is_finished(&self) -> bool {
+        self.outcome.is_some()
+    }
 
     /// Received items sorted by sequence.
     pub fn items(&self) -> Vec<MissionItemInt> {
@@ -2105,7 +2521,12 @@ impl MissionDownload {
 
     fn finish(&mut self, accepted: bool, result: u8, reason: String) -> MissionDownloadStep {
         self.outcome = Some((accepted, result, reason.clone()));
-        MissionDownloadStep::Finished { accepted, result, reason, items: self.items() }
+        MissionDownloadStep::Finished {
+            accepted,
+            result,
+            reason,
+            items: self.items(),
+        }
     }
 
     fn store(&mut self, item: MissionItemInt) {
@@ -2125,9 +2546,14 @@ impl MissionDownload {
             Some(total) if self.awaiting >= total => {
                 let reason = format!("downloaded {total} items");
                 self.outcome = Some((true, MAV_MISSION_ACCEPTED, reason));
-                MissionDownloadStep::SendAck { result: MAV_MISSION_ACCEPTED }
+                MissionDownloadStep::SendAck {
+                    result: MAV_MISSION_ACCEPTED,
+                }
             }
-            Some(_) => MissionDownloadStep::SendRequest { seq: self.awaiting, int: true },
+            Some(_) => MissionDownloadStep::SendRequest {
+                seq: self.awaiting,
+                int: true,
+            },
             None => MissionDownloadStep::Wait,
         }
     }
@@ -2141,10 +2567,17 @@ impl MissionDownload {
                 self.expected = Some(mc.count);
                 self.retries = 0;
                 if mc.count == 0 {
-                    self.finish(true, MAV_MISSION_ACCEPTED, "vehicle mission is empty".into())
+                    self.finish(
+                        true,
+                        MAV_MISSION_ACCEPTED,
+                        "vehicle mission is empty".into(),
+                    )
                 } else {
                     // Ask for the first missing item (not necessarily seq 0 on retry).
-                    MissionDownloadStep::SendRequest { seq: self.awaiting, int: true }
+                    MissionDownloadStep::SendRequest {
+                        seq: self.awaiting,
+                        int: true,
+                    }
                 }
             }
             MavEvent::MissionItemInt(item) => self.on_item(*item),
@@ -2169,7 +2602,10 @@ impl MissionDownload {
         }
         self.retries += 1;
         match self.expected {
-            Some(_) => MissionDownloadStep::SendRequest { seq: self.awaiting, int: true },
+            Some(_) => MissionDownloadStep::SendRequest {
+                seq: self.awaiting,
+                int: true,
+            },
             None => MissionDownloadStep::SendRequestList,
         }
     }
@@ -2188,7 +2624,14 @@ mod tests {
 
     #[test]
     fn heartbeat_v2_roundtrip() {
-        let hb = Heartbeat { custom_mode: 40_000, mav_type: 2, autopilot: AUTOPILOT_ARDUPILOT, base_mode: 0x80 | 0x01, system_status: 4, mavlink_version: 3 };
+        let hb = Heartbeat {
+            custom_mode: 40_000,
+            mav_type: 2,
+            autopilot: AUTOPILOT_ARDUPILOT,
+            base_mode: 0x80 | 0x01,
+            system_status: 4,
+            mavlink_version: 3,
+        };
         let frame = Frame::new_v2(1, 1, 7, MSG_HEARTBEAT, hb.encode());
         let mut parser = Parser::new();
         let out = parser.push(&frame.encode());
@@ -2201,7 +2644,14 @@ mod tests {
 
     #[test]
     fn heartbeat_v1_roundtrip() {
-        let hb = Heartbeat { custom_mode: 3, mav_type: 2, autopilot: AUTOPILOT_ARDUPILOT, base_mode: 0x81, system_status: 4, mavlink_version: 3 };
+        let hb = Heartbeat {
+            custom_mode: 3,
+            mav_type: 2,
+            autopilot: AUTOPILOT_ARDUPILOT,
+            base_mode: 0x81,
+            system_status: 4,
+            mavlink_version: 3,
+        };
         let frame = Frame::new_v1(1, 1, 9, MSG_HEARTBEAT, hb.encode());
         let mut parser = Parser::new();
         let out = parser.push(&frame.encode());
@@ -2212,7 +2662,14 @@ mod tests {
 
     #[test]
     fn parser_resyncs_garbage_and_split_frames() {
-        let hb = Heartbeat { custom_mode: 1, mav_type: 2, autopilot: 3, base_mode: 0, system_status: 4, mavlink_version: 3 };
+        let hb = Heartbeat {
+            custom_mode: 1,
+            mav_type: 2,
+            autopilot: 3,
+            base_mode: 0,
+            system_status: 4,
+            mavlink_version: 3,
+        };
         let bytes = Frame::new_v2(1, 1, 0, MSG_HEARTBEAT, hb.encode()).encode();
         let mut parser = Parser::new();
         // Garbage that includes a false magic byte, then the frame one byte at a time.
@@ -2227,7 +2684,14 @@ mod tests {
 
     #[test]
     fn corrupt_payload_is_rejected() {
-        let hb = Heartbeat { custom_mode: 5, mav_type: 2, autopilot: 3, base_mode: 0x80, system_status: 4, mavlink_version: 3 };
+        let hb = Heartbeat {
+            custom_mode: 5,
+            mav_type: 2,
+            autopilot: 3,
+            base_mode: 0x80,
+            system_status: 4,
+            mavlink_version: 3,
+        };
         let mut bytes = Frame::new_v2(1, 1, 0, MSG_HEARTBEAT, hb.encode()).encode();
         bytes[12] ^= 0xFF; // flip a payload byte, keep length intact
         let mut parser = Parser::new();
@@ -2240,7 +2704,14 @@ mod tests {
         let mut p = Parser::new();
 
         // HEARTBEAT: armed, AUTO mode
-        let hb = Heartbeat { custom_mode: 3, mav_type: 2, autopilot: AUTOPILOT_ARDUPILOT, base_mode: 0x80, system_status: 4, mavlink_version: 3 };
+        let hb = Heartbeat {
+            custom_mode: 3,
+            mav_type: 2,
+            autopilot: AUTOPILOT_ARDUPILOT,
+            base_mode: 0x80,
+            system_status: 4,
+            mavlink_version: 3,
+        };
         for f in p.push(&Frame::new_v2(1, 1, 0, MSG_HEARTBEAT, hb.encode()).encode()) {
             state.apply(&f);
         }
@@ -2303,7 +2774,11 @@ mod tests {
         assert_eq!(cmd, MAV_CMD_COMPONENT_ARM_DISARM);
         assert_eq!(params[0], 1.0);
 
-        let (cmd, params) = command_for("GOTO", &serde_json::json!({"lat": 51.5, "lng": -0.12, "altitude": 42.0})).unwrap();
+        let (cmd, params) = command_for(
+            "GOTO",
+            &serde_json::json!({"lat": 51.5, "lng": -0.12, "altitude": 42.0}),
+        )
+        .unwrap();
         assert_eq!(cmd, MAV_CMD_DO_REPOSITION);
         assert!((params[4] - 51.5).abs() < 1e-4);
         assert!((params[5] + 0.12).abs() < 1e-4);
@@ -2381,20 +2856,41 @@ mod tests {
     fn mission_request_event_from_both_variants() {
         let mut state = MavState::default();
         let mut p = Parser::new();
-        let req = MissionRequest { seq: 2, target_system: 1, target_component: 1 };
+        let req = MissionRequest {
+            seq: 2,
+            target_system: 1,
+            target_component: 1,
+        };
 
         let f = p.push(&Frame::new_v2(1, 1, 0, MSG_MISSION_REQUEST, req.encode_payload()).encode());
-        assert_eq!(state.apply(&f[0]), Some(MavEvent::MissionRequest { seq: 2, wants_int: false }));
+        assert_eq!(
+            state.apply(&f[0]),
+            Some(MavEvent::MissionRequest {
+                seq: 2,
+                wants_int: false
+            })
+        );
 
-        let f = p.push(&Frame::new_v2(1, 1, 1, MSG_MISSION_REQUEST_INT, req.encode_payload()).encode());
-        assert_eq!(state.apply(&f[0]), Some(MavEvent::MissionRequest { seq: 2, wants_int: true }));
+        let f =
+            p.push(&Frame::new_v2(1, 1, 1, MSG_MISSION_REQUEST_INT, req.encode_payload()).encode());
+        assert_eq!(
+            state.apply(&f[0]),
+            Some(MavEvent::MissionRequest {
+                seq: 2,
+                wants_int: true
+            })
+        );
     }
 
     #[test]
     fn mission_ack_event_decodes() {
         let mut state = MavState::default();
         let mut p = Parser::new();
-        let ack = MissionAck { target_system: 1, target_component: 1, ack_type: MAV_MISSION_DENIED };
+        let ack = MissionAck {
+            target_system: 1,
+            target_component: 1,
+            ack_type: MAV_MISSION_DENIED,
+        };
         let f = p.push(&mission_ack_frame(0, 1, 1, ack.ack_type).encode());
         assert_eq!(state.apply(&f[0]), Some(MavEvent::MissionAck(ack)));
     }
@@ -2407,15 +2903,38 @@ mod tests {
         ];
         let mut up = MissionUpload::new(items, 1, 1).max_retries(2);
         assert_eq!(up.begin(), MissionUploadStep::SendCount { count: 2 });
-        assert_eq!(up.on_event(&MavEvent::MissionRequest { seq: 0, wants_int: true }), MissionUploadStep::SendItem { seq: 0, int: true });
+        assert_eq!(
+            up.on_event(&MavEvent::MissionRequest {
+                seq: 0,
+                wants_int: true
+            }),
+            MissionUploadStep::SendItem { seq: 0, int: true }
+        );
         // Lost item: timeout retransmits the same one.
-        assert_eq!(up.on_timeout(), MissionUploadStep::SendItem { seq: 0, int: true });
+        assert_eq!(
+            up.on_timeout(),
+            MissionUploadStep::SendItem { seq: 0, int: true }
+        );
         // Next request resets the retry budget and uses the requested flavour.
-        assert_eq!(up.on_event(&MavEvent::MissionRequest { seq: 1, wants_int: false }), MissionUploadStep::SendItem { seq: 1, int: false });
-        let ack = MissionAck { target_system: 1, target_component: 1, ack_type: MAV_MISSION_ACCEPTED };
+        assert_eq!(
+            up.on_event(&MavEvent::MissionRequest {
+                seq: 1,
+                wants_int: false
+            }),
+            MissionUploadStep::SendItem { seq: 1, int: false }
+        );
+        let ack = MissionAck {
+            target_system: 1,
+            target_component: 1,
+            ack_type: MAV_MISSION_ACCEPTED,
+        };
         assert_eq!(
             up.on_event(&MavEvent::MissionAck(ack)),
-            MissionUploadStep::Finished { accepted: true, result: MAV_MISSION_ACCEPTED, reason: "ACCEPTED".into() }
+            MissionUploadStep::Finished {
+                accepted: true,
+                result: MAV_MISSION_ACCEPTED,
+                reason: "ACCEPTED".into()
+            }
         );
         assert!(up.is_finished());
         assert_eq!(up.on_timeout(), MissionUploadStep::Wait);
@@ -2423,18 +2942,29 @@ mod tests {
 
     #[test]
     fn mission_upload_times_out_after_max_retries() {
-        let mut up = MissionUpload::new(vec![MissionItemInt::waypoint(0, 1.0, 2.0, 3.0, 1, 1)], 1, 1).max_retries(1);
+        let mut up =
+            MissionUpload::new(vec![MissionItemInt::waypoint(0, 1.0, 2.0, 3.0, 1, 1)], 1, 1)
+                .max_retries(1);
         assert_eq!(up.begin(), MissionUploadStep::SendCount { count: 1 });
         // No response at all: retransmit count once, then give up.
         assert_eq!(up.on_timeout(), MissionUploadStep::SendCount { count: 1 });
-        assert!(matches!(up.on_timeout(), MissionUploadStep::Finished { accepted: false, result: 255, .. }));
+        assert!(matches!(
+            up.on_timeout(),
+            MissionUploadStep::Finished {
+                accepted: false,
+                result: 255,
+                ..
+            }
+        ));
         assert!(up.is_finished());
     }
 
     #[test]
     fn mission_upload_full_exchange_delivers_every_item() {
         let items = (0..5u16)
-            .map(|i| MissionItemInt::waypoint(i, 51.5 + i as f64 * 0.001, -0.12, 50.0 + i as f64, 1, 1))
+            .map(|i| {
+                MissionItemInt::waypoint(i, 51.5 + i as f64 * 0.001, -0.12, 50.0 + i as f64, 1, 1)
+            })
             .collect();
         let mut up = MissionUpload::new(items, 1, 1);
         // GCS opens with MISSION_COUNT.
@@ -2442,25 +2972,42 @@ mod tests {
         // Vehicle requests every item in order (alternating INT/legacy), then ACKs.
         let mut delivered = Vec::new();
         for seq in 0..5u16 {
-            let step = up.on_event(&MavEvent::MissionRequest { seq, wants_int: seq % 2 == 0 });
+            let step = up.on_event(&MavEvent::MissionRequest {
+                seq,
+                wants_int: seq % 2 == 0,
+            });
             assert!(matches!(step, MissionUploadStep::SendItem { seq: s, .. } if s == seq));
             delivered.push(seq);
         }
         assert_eq!(delivered, vec![0, 1, 2, 3, 4]);
-        let ack = MissionAck { target_system: 1, target_component: 1, ack_type: MAV_MISSION_ACCEPTED };
+        let ack = MissionAck {
+            target_system: 1,
+            target_component: 1,
+            ack_type: MAV_MISSION_ACCEPTED,
+        };
         assert_eq!(
             up.on_event(&MavEvent::MissionAck(ack)),
-            MissionUploadStep::Finished { accepted: true, result: MAV_MISSION_ACCEPTED, reason: "ACCEPTED".into() }
+            MissionUploadStep::Finished {
+                accepted: true,
+                result: MAV_MISSION_ACCEPTED,
+                reason: "ACCEPTED".into()
+            }
         );
     }
 
     #[test]
     fn mission_upload_rejects_invalid_sequence() {
-        let mut up = MissionUpload::new(vec![MissionItemInt::waypoint(0, 1.0, 2.0, 3.0, 1, 1)], 1, 1);
+        let mut up =
+            MissionUpload::new(vec![MissionItemInt::waypoint(0, 1.0, 2.0, 3.0, 1, 1)], 1, 1);
         assert_eq!(up.begin(), MissionUploadStep::SendCount { count: 1 });
         assert_eq!(
-            up.on_event(&MavEvent::MissionRequest { seq: 9, wants_int: true }),
-            MissionUploadStep::SendAck { result: MAV_MISSION_INVALID_SEQUENCE }
+            up.on_event(&MavEvent::MissionRequest {
+                seq: 9,
+                wants_int: true
+            }),
+            MissionUploadStep::SendAck {
+                result: MAV_MISSION_INVALID_SEQUENCE
+            }
         );
         assert!(up.is_finished());
     }
@@ -2551,17 +3098,21 @@ mod tests {
         let mut m = vec![0u8; 16];
         m[4..8].copy_from_slice(&0f32.to_le_bytes());
         m[8..12].copy_from_slice(&(-0.5f32).to_le_bytes());
-        m[12..16].copy_from_slice(&(3.14159f32).to_le_bytes());
+        m[12..16].copy_from_slice(&(std::f32::consts::PI).to_le_bytes());
         let f = parser.push(&Frame::new_v2(1, 154, 0, MSG_MOUNT_ORIENTATION, m).encode());
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].crc_checked, Some(true));
-        assert!(matches!(state.apply(&f[0]), Some(MavEvent::MountOrientation(_))));
+        assert!(matches!(
+            state.apply(&f[0]),
+            Some(MavEvent::MountOrientation(_))
+        ));
         assert!((state.gimbal_pitch_deg.unwrap() + 28.6479).abs() < 0.01);
 
         // GIMBAL_DEVICE_ATTITUDE_STATUS with identity quaternion -> (0,0,0)
         let mut g = vec![0u8; 40];
         g[4..8].copy_from_slice(&1.0f32.to_le_bytes()); // q w
-        let f = parser.push(&Frame::new_v2(1, 154, 1, MSG_GIMBAL_DEVICE_ATTITUDE_STATUS, g).encode());
+        let f =
+            parser.push(&Frame::new_v2(1, 154, 1, MSG_GIMBAL_DEVICE_ATTITUDE_STATUS, g).encode());
         assert_eq!(f[0].crc_checked, Some(true));
         let ev = state.apply(&f[0]).unwrap();
         match ev {
@@ -2594,20 +3145,31 @@ mod tests {
         a[16..20].copy_from_slice(&(-0.25f32).to_le_bytes());
         let f = parser.push(&Frame::new_v2(1, 1, 3, MSG_ACTUATOR_OUTPUT_STATUS, a).encode());
         assert_eq!(f[0].crc_checked, Some(true));
-        assert!(matches!(state.apply(&f[0]), Some(MavEvent::ActuatorOutput(_))));
+        assert!(matches!(
+            state.apply(&f[0]),
+            Some(MavEvent::ActuatorOutput(_))
+        ));
         assert_eq!(state.actuator_active_mask, Some(0b11));
         assert!((state.actuator_outputs.unwrap()[0] - 0.5).abs() < 1e-6);
     }
 
     #[test]
     fn payload_and_mode_commands_map() {
-        let (cmd, p) = command_for("GIMBAL_POINT", &serde_json::json!({"pitch_deg": -45, "yaw_deg": 90})).unwrap();
+        let (cmd, p) = command_for(
+            "GIMBAL_POINT",
+            &serde_json::json!({"pitch_deg": -45, "yaw_deg": 90}),
+        )
+        .unwrap();
         assert_eq!(cmd, MAV_CMD_DO_MOUNT_CONTROL);
         assert_eq!(p[0], -45.0);
         assert_eq!(p[2], 90.0);
         assert_eq!(p[3], 1.0);
 
-        let (cmd, p) = command_for("ACTUATOR_SET", &serde_json::json!({"instance": 3, "pwm_us": 1750})).unwrap();
+        let (cmd, p) = command_for(
+            "ACTUATOR_SET",
+            &serde_json::json!({"instance": 3, "pwm_us": 1750}),
+        )
+        .unwrap();
         assert_eq!(cmd, MAV_CMD_DO_SET_SERVO);
         assert_eq!((p[0], p[1]), (3.0, 1750.0));
         assert!(command_for("ACTUATOR_SET", &serde_json::json!({"instance": 3})).is_none());
@@ -2618,11 +3180,16 @@ mod tests {
         assert_eq!(cmd, MAV_CMD_IMAGE_STOP_CAPTURE);
 
         // PX4 named modes map to DO_SET_MODE custom_mode = main << 16 | sub.
-        let (cmd, p) = command_for("SET_MODE", &serde_json::json!({"mode": "AUTO", "submode": 4})).unwrap();
+        let (cmd, p) = command_for(
+            "SET_MODE",
+            &serde_json::json!({"mode": "AUTO", "submode": 4}),
+        )
+        .unwrap();
         assert_eq!(cmd, MAV_CMD_DO_SET_MODE);
         assert_eq!(p[1], 4.0 * 65536.0 + 4.0);
         assert!(command_for("SET_MODE", &serde_json::json!({})).is_none());
-        let (cmd, p) = command_for("SET_MODE", &serde_json::json!({"custom_mode": 262148})).unwrap();
+        let (cmd, p) =
+            command_for("SET_MODE", &serde_json::json!({"custom_mode": 262148})).unwrap();
         assert_eq!((cmd, p[1]), (MAV_CMD_DO_SET_MODE, 262148.0));
     }
 
@@ -2664,7 +3231,12 @@ mod tests {
         let mut dl = MissionDownload::new(1, 1).max_retries(1);
         assert_eq!(dl.begin(), MissionDownloadStep::SendRequestList);
         // Vehicle announces 3 items; GCS asks for them in order.
-        let count = MissionCount { count: 3, target_system: 255, target_component: 190, mission_type: 0 };
+        let count = MissionCount {
+            count: 3,
+            target_system: 255,
+            target_component: 190,
+            mission_type: 0,
+        };
         assert_eq!(
             dl.on_event(&MavEvent::MissionCount(count)),
             MissionDownloadStep::SendRequest { seq: 0, int: true }
@@ -2673,9 +3245,20 @@ mod tests {
             let item = MissionItemInt::waypoint(seq, 51.5, -0.12, 50.0, 1, 1);
             let step = dl.on_event(&MavEvent::MissionItemInt(item));
             if seq < 2 {
-                assert_eq!(step, MissionDownloadStep::SendRequest { seq: seq + 1, int: true });
+                assert_eq!(
+                    step,
+                    MissionDownloadStep::SendRequest {
+                        seq: seq + 1,
+                        int: true
+                    }
+                );
             } else {
-                assert_eq!(step, MissionDownloadStep::SendAck { result: MAV_MISSION_ACCEPTED });
+                assert_eq!(
+                    step,
+                    MissionDownloadStep::SendAck {
+                        result: MAV_MISSION_ACCEPTED
+                    }
+                );
             }
         }
         assert!(dl.is_finished());
@@ -2686,13 +3269,22 @@ mod tests {
         let mut dl2 = MissionDownload::new(1, 1).max_retries(1);
         assert_eq!(dl2.begin(), MissionDownloadStep::SendRequestList);
         assert_eq!(dl2.on_timeout(), MissionDownloadStep::SendRequestList);
-        assert!(matches!(dl2.on_timeout(), MissionDownloadStep::Finished { accepted: false, result: 255, .. }));
+        assert!(matches!(
+            dl2.on_timeout(),
+            MissionDownloadStep::Finished {
+                accepted: false,
+                result: 255,
+                ..
+            }
+        ));
 
         // Empty vehicle mission finishes accepted with no items.
         let mut dl3 = MissionDownload::new(1, 1);
         let _ = dl3.begin();
         let step = dl3.on_event(&MavEvent::MissionCount(MissionCount { count: 0, ..count }));
-        assert!(matches!(step, MissionDownloadStep::Finished { accepted: true, items, .. } if items.is_empty()));
+        assert!(
+            matches!(step, MissionDownloadStep::Finished { accepted: true, items, .. } if items.is_empty())
+        );
     }
 
     #[test]
@@ -2700,8 +3292,22 @@ mod tests {
         let mut state = MavState::default();
         let mut parser = Parser::new();
         // Autopilot heartbeat (PX4, comp 1) + camera heartbeat (comp 100).
-        let ap = Heartbeat { custom_mode: 0, mav_type: 2, autopilot: AUTOPILOT_PX4, base_mode: 0, system_status: 4, mavlink_version: 3 };
-        let cam = Heartbeat { custom_mode: 0, mav_type: 25, autopilot: 0, base_mode: 0, system_status: 4, mavlink_version: 3 };
+        let ap = Heartbeat {
+            custom_mode: 0,
+            mav_type: 2,
+            autopilot: AUTOPILOT_PX4,
+            base_mode: 0,
+            system_status: 4,
+            mavlink_version: 3,
+        };
+        let cam = Heartbeat {
+            custom_mode: 0,
+            mav_type: 25,
+            autopilot: 0,
+            base_mode: 0,
+            system_status: 4,
+            mavlink_version: 3,
+        };
         for f in parser.push(&Frame::new_v2(1, 1, 0, MSG_HEARTBEAT, ap.encode()).encode()) {
             state.apply(&f);
         }
@@ -2745,24 +3351,32 @@ mod tests {
     #[test]
     fn ardupilot_flight_mode_labels_and_set_mode() {
         let mk = |mav_type: u8, custom_mode: u32| {
-            let mut s = MavState { autopilot: AUTOPILOT_ARDUPILOT, mav_type, custom_mode, armed: Some(true), ..Default::default() };
+            let mut s = MavState {
+                autopilot: AUTOPILOT_ARDUPILOT,
+                mav_type,
+                custom_mode,
+                armed: Some(true),
+                ..Default::default()
+            };
             s.flight_mode().unwrap()
         };
-        assert_eq!(mk(2, 0), "STABILIZE");   // Copter
+        assert_eq!(mk(2, 0), "STABILIZE"); // Copter
         assert_eq!(mk(2, 5), "LOITER");
         assert_eq!(mk(2, 21), "SMART_RTL");
-        assert_eq!(mk(1, 5), "FBWA");        // Plane
+        assert_eq!(mk(1, 5), "FBWA"); // Plane
         assert_eq!(mk(1, 3), "TRAINING");
-        assert_eq!(mk(10, 10), "AUTO");      // Rover
+        assert_eq!(mk(10, 10), "AUTO"); // Rover
         assert_eq!(mk(10, 3), "HOLD");
         assert_eq!(mk(2, 42), "APM MODE 42"); // unknown stays numeric
 
         // ArduPilot SET_MODE uses raw custom_mode numbers (no PX4 packing).
-        let p = ardupilot_set_mode_params(&serde_json::json!({"mode": "ALT_HOLD"}), "Copter").unwrap();
+        let p =
+            ardupilot_set_mode_params(&serde_json::json!({"mode": "ALT_HOLD"}), "Copter").unwrap();
         assert_eq!((p[0], p[1]), (1.0, 2.0));
         let p = ardupilot_set_mode_params(&serde_json::json!({"mode": "FBWB"}), "Plane").unwrap();
         assert_eq!(p[1], 6.0);
-        let p = ardupilot_set_mode_params(&serde_json::json!({"custom_mode": 15}), "Rover").unwrap();
+        let p =
+            ardupilot_set_mode_params(&serde_json::json!({"custom_mode": 15}), "Rover").unwrap();
         assert_eq!(p[1], 15.0);
         assert!(ardupilot_set_mode_params(&serde_json::json!({"mode": "AUTO"}), "Sub").is_none());
     }

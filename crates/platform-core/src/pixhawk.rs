@@ -62,7 +62,12 @@ fn default_standard() -> String {
 
 impl Default for FmuProfile {
     fn default() -> Self {
-        Self { standard: default_standard(), board: String::new(), connector: String::new(), bus: String::new() }
+        Self {
+            standard: default_standard(),
+            board: String::new(),
+            connector: String::new(),
+            bus: String::new(),
+        }
     }
 }
 
@@ -102,7 +107,12 @@ fn default_protocol() -> String {
 
 impl Default for PayloadBusProfile {
     fn default() -> Self {
-        Self { port: String::new(), protocol: default_protocol(), hot_swap: false, devices: Vec::new() }
+        Self {
+            port: String::new(),
+            protocol: default_protocol(),
+            hot_swap: false,
+            devices: Vec::new(),
+        }
     }
 }
 
@@ -170,11 +180,17 @@ pub fn validate_profile(raw: &serde_json::Value) -> Result<PixhawkProfile, Strin
     }
     for d in &profile.payload_bus.devices {
         if !["camera", "gimbal", "actuator", "gripper", "other"].contains(&d.kind.as_str()) {
-            return Err(format!("pixhawk payload device kind '{}' unsupported", d.kind));
+            return Err(format!(
+                "pixhawk payload device kind '{}' unsupported",
+                d.kind
+            ));
         }
         if let Some(cid) = d.component_id {
             if cid == 0 || cid > 250 {
-                return Err(format!("pixhawk payload device '{}' component_id must be 1..=250", d.name));
+                return Err(format!(
+                    "pixhawk payload device '{}' component_id must be 1..=250",
+                    d.name
+                ));
             }
         }
     }
@@ -203,27 +219,38 @@ impl PixhawkProfile {
 /// Default capability set for a newly registered drone, derived from its
 /// integration type and declared Pixhawk profile. Payload/BMU capabilities
 /// are only granted when a device/battery is actually declared.
-pub fn default_capabilities(integration_type: &str, hardware: &serde_json::Value) -> serde_json::Value {
+pub fn default_capabilities(
+    integration_type: &str,
+    hardware: &serde_json::Value,
+) -> serde_json::Value {
     let profile = parse_profile(hardware);
-    let (telemetry, position, arm_disarm, takeoff_land, return_to_home, mission_commands, mission_upload) =
-        match integration_type {
-            "SIMULATION" => (true, true, true, true, true, true, true),
-            "MAVLINK" | "PX4" | "ARDUPILOT" => (true, true, true, true, true, true, true),
-            _ => (false, false, false, false, false, false, false),
-        };
-    let (camera_control, gimbal_control, actuator_control, smart_battery, payload_hot_swap) = match (&profile, integration_type) {
-        // Simulation drones emulate the full surface for training/testing.
-        (_, "SIMULATION") => (true, true, true, true, true),
-        (Some(p), _) => (
-            p.device_kind_present("camera"),
-            p.device_kind_present("gimbal"),
-            p.device_kind_present("actuator") || p.device_kind_present("gripper"),
-            p.has_smart_battery(),
-            p.any_hot_swap(),
-        ),
-        // ArduPilot drones may declare payload/BMU under hardware.ardupilot.
-        _ => crate::ardupilot::payload_presence(hardware),
+    let (
+        telemetry,
+        position,
+        arm_disarm,
+        takeoff_land,
+        return_to_home,
+        mission_commands,
+        mission_upload,
+    ) = match integration_type {
+        "SIMULATION" => (true, true, true, true, true, true, true),
+        "MAVLINK" | "PX4" | "ARDUPILOT" => (true, true, true, true, true, true, true),
+        _ => (false, false, false, false, false, false, false),
     };
+    let (camera_control, gimbal_control, actuator_control, smart_battery, payload_hot_swap) =
+        match (&profile, integration_type) {
+            // Simulation drones emulate the full surface for training/testing.
+            (_, "SIMULATION") => (true, true, true, true, true),
+            (Some(p), _) => (
+                p.device_kind_present("camera"),
+                p.device_kind_present("gimbal"),
+                p.device_kind_present("actuator") || p.device_kind_present("gripper"),
+                p.has_smart_battery(),
+                p.any_hot_swap(),
+            ),
+            // ArduPilot drones may declare payload/BMU under hardware.ardupilot.
+            _ => crate::ardupilot::payload_presence(hardware),
+        };
     serde_json::json!({
         "telemetry": telemetry,
         "position": position,

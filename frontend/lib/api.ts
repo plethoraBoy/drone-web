@@ -10,7 +10,33 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+let refreshInFlight: Promise<boolean> | null = null;
+
+/** Rotate the session once (single-flight) and store the new token pair. */
+async function refreshSession(): Promise<boolean> {
+  const { refreshToken } = useAuthStore.getState();
+  if (!refreshToken) return false;
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const res = await request<{ access_token: string; refresh_token: string }>(
+          "/auth/refresh",
+          { method: "POST", body: JSON.stringify({ refresh_token: refreshToken }) },
+          true,
+        );
+        useAuthStore.getState().setTokens(res.access_token, res.refresh_token);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+  }
+  return refreshInFlight;
+}
+
+async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
   const token = useAuthStore.getState().accessToken;
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -20,6 +46,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       ...(init.headers ?? {}),
     },
   });
+  // Expired access token: rotate the session once, then retry.
+  if (res.status === 401 && !retried && !path.startsWith("/auth/")) {
+    if (await refreshSession()) return request<T>(path, init, true);
+    useAuthStore.getState().clear();
+  }
   const text = await res.text();
   let json: { data?: T; error?: { message?: string } } = {};
   try {
@@ -49,7 +80,10 @@ export const api = {
     ),
   register: (body: Record<string, unknown>) => request("/auth/register", { method: "POST", body: JSON.stringify(body) }),
   refresh: (refresh_token: string) =>
-    request<{ access_token: string }>("/auth/refresh", { method: "POST", body: JSON.stringify({ refresh_token }) }),
+    request<{ access_token: string; refresh_token: string }>("/auth/refresh", { method: "POST", body: JSON.stringify({ refresh_token }) }),
+  logout: (refresh_token: string) => request("/auth/logout", { method: "POST", body: JSON.stringify({ refresh_token }) }),
+  logoutAll: () => request("/auth/logout-all", { method: "POST" }),
+  wsTicket: () => request<{ ticket: string; expires_in: number }>("/ws/ticket", { method: "POST" }),
   me: () => request<{ id: string; email: string; full_name: string; role: string; organization_id: string | null }>("/auth/me"),
   users: () => request<Record<string, unknown>[]>("/users"),
   patchUser: (id: string, body: Record<string, unknown>) =>

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { WS_URL } from "@/lib/api";
+import { api, WS_URL } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
 
 export interface WsEvent {
@@ -35,13 +35,34 @@ export function useFleetWs(onEvent?: (e: WsEvent) => void) {
     let closed = false;
     let ws: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let attempt = 0;
 
-    const connect = () => {
-      ws = new WebSocket(`${WS_URL}?token=${encodeURIComponent(token)}`);
-      ws.onopen = () => setConnected(true);
+    const schedule = () => {
+      if (closed) return;
+      const delay = Math.min(30_000, 1000 * 2 ** attempt);
+      attempt += 1;
+      retry = setTimeout(connect, delay);
+    };
+
+    const connect = async () => {
+      if (closed) return;
+      let ticket: string;
+      try {
+        // Short-lived single-use ticket: the access token never goes in the URL.
+        ticket = (await api.wsTicket()).ticket;
+      } catch {
+        schedule();
+        return;
+      }
+      if (closed) return;
+      ws = new WebSocket(`${WS_URL}?ticket=${encodeURIComponent(ticket)}`);
+      ws.onopen = () => {
+        attempt = 0;
+        setConnected(true);
+      };
       ws.onclose = () => {
         setConnected(false);
-        if (!closed) retry = setTimeout(connect, 3000);
+        schedule();
       };
       ws.onerror = () => ws?.close();
       ws.onmessage = (ev) => {

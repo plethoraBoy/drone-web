@@ -2,15 +2,18 @@
 //! Synthetic data is always stored/broadcast with source="SIMULATION".
 
 use axum::{
-    extract::{Path, Query, State, WebSocketUpgrade, ws::{Message, WebSocket}},
+    extract::{
+        ws::{Message, WebSocket},
+        Path, Query, State, WebSocketUpgrade,
+    },
     routing::{get, post},
     Router,
 };
-use futures::{SinkExt, StreamExt};
+use futures::StreamExt;
 use platform_core::mavlink;
 use platform_core::*;
 use serde::Deserialize;
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, time::Duration};
 use tokio::sync::broadcast;
 
 #[derive(Clone)]
@@ -22,30 +25,27 @@ struct TelState {
 /// AuthUser extractor bound to TelState (core impl is bound to AppState).
 impl axum::extract::FromRequestParts<TelState> for AuthUser {
     type Rejection = ApiError;
-    async fn from_request_parts(parts: &mut axum::http::request::Parts, state: &TelState) -> ApiResult<Self> {
-        if let Some(h) = parts.headers.get("authorization") {
-            if let Ok(v) = h.to_str() {
-                let token = v.strip_prefix("Bearer ").unwrap_or(v).trim();
-                let c = decode_token(&state.app.cfg, token)?;
-                if c.typ != "access" { return Err(ApiError::Unauthorized); }
-                return Ok(AuthUser {
-                    user_id: uuid::Uuid::parse_str(&c.sub).map_err(|_| ApiError::Unauthorized)?,
-                    email: c.email,
-                    org_id: uuid::Uuid::parse_str(&c.org_id).map_err(|_| ApiError::Unauthorized)?,
-                    role: c.role,
-                });
-            }
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &TelState,
+    ) -> ApiResult<Self> {
+        // Bearer token only; identity headers are never trusted.
+        let h = parts
+            .headers
+            .get("authorization")
+            .ok_or(ApiError::Unauthorized)?;
+        let v = h.to_str().map_err(|_| ApiError::Unauthorized)?;
+        let token = v.strip_prefix("Bearer ").unwrap_or(v).trim();
+        let c = decode_token(&state.app.cfg, token)?;
+        if c.typ != "access" {
+            return Err(ApiError::Unauthorized);
         }
-        if let (Some(uid), Some(org)) = (parts.headers.get("x-user-id"), parts.headers.get("x-organization-id")) {
-            let role = parts.headers.get("x-user-role").and_then(|v| v.to_str().ok()).unwrap_or("operator").to_string();
-            return Ok(AuthUser {
-                user_id: uuid::Uuid::parse_str(uid.to_str().unwrap_or("")).map_err(|_| ApiError::Unauthorized)?,
-                email: parts.headers.get("x-user-email").and_then(|v| v.to_str().ok()).unwrap_or("").into(),
-                org_id: uuid::Uuid::parse_str(org.to_str().unwrap_or("")).map_err(|_| ApiError::Unauthorized)?,
-                role,
-            });
-        }
-        Err(ApiError::Unauthorized)
+        Ok(AuthUser {
+            user_id: uuid::Uuid::parse_str(&c.sub).map_err(|_| ApiError::Unauthorized)?,
+            email: c.email,
+            org_id: uuid::Uuid::parse_str(&c.org_id).map_err(|_| ApiError::Unauthorized)?,
+            role: c.role,
+        })
     }
 }
 
@@ -53,36 +53,70 @@ impl axum::extract::FromRequestParts<TelState> for AuthUser {
 struct TelemetryIn {
     sequence: Option<i64>,
     event_time: Option<chrono::DateTime<chrono::Utc>>,
-    lat: Option<f64>, lng: Option<f64>,
-    altitude: Option<f64>, relative_altitude: Option<f64>,
-    ground_speed: Option<f64>, vertical_speed: Option<f64>,
-    heading: Option<f64>, pitch: Option<f64>, roll: Option<f64>, yaw: Option<f64>,
-    flight_mode: Option<String>, armed: Option<bool>,
-    flight_duration_secs: Option<f64>, mission_progress: Option<f64>,
-    gps_fix: Option<i32>, satellites: Option<i32>, gps_accuracy: Option<f64>,
-    battery_pct: Option<f64>, battery_voltage: Option<f64>, battery_current: Option<f64>,
-    battery_temp: Option<f64>, battery_remaining_secs: Option<f64>, battery_health: Option<f64>,
-    signal_strength: Option<f64>, latency_ms: Option<f64>, link_quality: Option<f64>, packet_loss: Option<f64>,
-    imu: Option<serde_json::Value>, compass_status: Option<String>, barometer: Option<f64>,
-    sensor_health: Option<serde_json::Value>, motor_status: Option<serde_json::Value>,
-    fc_warnings: Option<serde_json::Value>, camera_status: Option<serde_json::Value>,
+    lat: Option<f64>,
+    lng: Option<f64>,
+    altitude: Option<f64>,
+    relative_altitude: Option<f64>,
+    ground_speed: Option<f64>,
+    vertical_speed: Option<f64>,
+    heading: Option<f64>,
+    pitch: Option<f64>,
+    roll: Option<f64>,
+    yaw: Option<f64>,
+    flight_mode: Option<String>,
+    armed: Option<bool>,
+    flight_duration_secs: Option<f64>,
+    mission_progress: Option<f64>,
+    gps_fix: Option<i32>,
+    satellites: Option<i32>,
+    gps_accuracy: Option<f64>,
+    battery_pct: Option<f64>,
+    battery_voltage: Option<f64>,
+    battery_current: Option<f64>,
+    battery_temp: Option<f64>,
+    battery_remaining_secs: Option<f64>,
+    battery_health: Option<f64>,
+    signal_strength: Option<f64>,
+    latency_ms: Option<f64>,
+    link_quality: Option<f64>,
+    packet_loss: Option<f64>,
+    imu: Option<serde_json::Value>,
+    compass_status: Option<String>,
+    barometer: Option<f64>,
+    sensor_health: Option<serde_json::Value>,
+    motor_status: Option<serde_json::Value>,
+    fc_warnings: Option<serde_json::Value>,
+    camera_status: Option<serde_json::Value>,
     payload: Option<serde_json::Value>,
     raw: Option<serde_json::Value>,
     source: Option<String>,
 }
 
-async fn drone_org(pool: &sqlx::PgPool, drone_id: uuid::Uuid) -> ApiResult<(uuid::Uuid, String, String)> {
+async fn drone_org(
+    pool: &sqlx::PgPool,
+    drone_id: uuid::Uuid,
+) -> ApiResult<(uuid::Uuid, String, String)> {
     sqlx::query_as("SELECT organization_id, integration_type, status FROM drones WHERE id=$1 AND archived_at IS NULL")
         .bind(drone_id).fetch_optional(pool).await.map_err(|e| ApiError::Internal(e.to_string()))?
         .ok_or(ApiError::NotFound)
 }
 
 /// Persist one normalized telemetry sample. Idempotent via dedupe_key.
-async fn persist(st: &TelState, drone_id: uuid::Uuid, org: uuid::Uuid, t: &TelemetryIn, source: &str) -> ApiResult<bool> {
+async fn persist(
+    st: &TelState,
+    drone_id: uuid::Uuid,
+    org: uuid::Uuid,
+    t: &TelemetryIn,
+    source: &str,
+) -> ApiResult<bool> {
     let et = t.event_time.unwrap_or_else(chrono::Utc::now);
     let dedupe = match t.sequence {
         Some(seq) => format!("{drone_id}:{seq}"),
-        None => format!("{drone_id}:{}:{}", et.timestamp_millis(), t.lat.unwrap_or(0.0)),
+        None => format!(
+            "{drone_id}:{}:{}",
+            et.timestamp_millis(),
+            t.lat.unwrap_or(0.0)
+        ),
     };
     let res = sqlx::query(
         "INSERT INTO telemetry_events (drone_id,organization_id,source,sequence,dedupe_key,flight_mode,armed,lat,lng,altitude,relative_altitude,ground_speed,vertical_speed,heading,pitch,roll,yaw,flight_duration_secs,mission_progress,gps_fix,satellites,gps_accuracy,battery_pct,battery_voltage,battery_current,battery_temp,battery_remaining_secs,battery_health,signal_strength,latency_ms,link_quality,packet_loss,imu,compass_status,barometer,sensor_health,motor_status,fc_warnings,camera_status,payload,raw,event_time) \
@@ -103,7 +137,9 @@ async fn persist(st: &TelState, drone_id: uuid::Uuid, org: uuid::Uuid, t: &Telem
      .bind(t.payload.clone().unwrap_or_else(|| serde_json::json!({})))
      .bind(t.raw.clone().unwrap_or_else(|| serde_json::json!({}))).bind(et)
      .execute(&st.app.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
-    if res.rows_affected() == 0 { return Ok(false); } // duplicate
+    if res.rows_affected() == 0 {
+        return Ok(false);
+    } // duplicate
 
     if let (Some(lat), Some(lng)) = (t.lat, t.lng) {
         sqlx::query("INSERT INTO telemetry_positions (drone_id,lat,lng,altitude,heading,event_time) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING")
@@ -114,7 +150,11 @@ async fn persist(st: &TelState, drone_id: uuid::Uuid, org: uuid::Uuid, t: &Telem
             .bind(drone_id).bind(t.battery_pct).bind(t.battery_voltage).bind(t.battery_current).bind(t.battery_temp).bind(et).execute(&st.app.pool).await.ok();
     }
     // Update latest drone state (authoritative copy is Postgres; Redis is cache)
-    let flying = t.armed.unwrap_or(false) && t.flight_mode.as_deref().map(|m| m != "STANDBY" && m != "DISARMED").unwrap_or(false);
+    let flying = t.armed.unwrap_or(false)
+        && t.flight_mode
+            .as_deref()
+            .map(|m| m != "STANDBY" && m != "DISARMED")
+            .unwrap_or(false);
     sqlx::query(
         "UPDATE drones SET last_lat=COALESCE($2,last_lat), last_lng=COALESCE($3,last_lng), last_altitude=COALESCE($4,last_altitude), \
          battery_pct=COALESCE($5,battery_pct), signal_strength=COALESCE($6,signal_strength), flight_mode=$7, \
@@ -161,14 +201,35 @@ async fn evaluate_alerts(st: &TelState, drone_id: uuid::Uuid, org: uuid::Uuid, t
         }
     };
     if let Some(b) = t.battery_pct {
-        if b <= 10.0 { raise("CRITICAL_BATTERY", "CRITICAL", format!("Critical battery {b:.0}%"), "Battery at or below 10%. Plan landing/return now.".into()).await; }
-        else if b <= 20.0 { raise("LOW_BATTERY", "WARNING", format!("Low battery {b:.0}%"), "Battery at or below 20%.".into()).await; }
+        if b <= 10.0 {
+            raise(
+                "CRITICAL_BATTERY",
+                "CRITICAL",
+                format!("Critical battery {b:.0}%"),
+                "Battery at or below 10%. Plan landing/return now.".into(),
+            )
+            .await;
+        } else if b <= 20.0 {
+            raise(
+                "LOW_BATTERY",
+                "WARNING",
+                format!("Low battery {b:.0}%"),
+                "Battery at or below 20%.".into(),
+            )
+            .await;
+        }
     }
     // Smart battery (BMU): fault bitmask, charge-state emergencies, weak cells.
     if let Some(sb) = t.raw.as_ref().and_then(|r| r.get("smart_battery")) {
         if let Some(faults) = sb.get("fault_bitmask").and_then(|v| v.as_u64()) {
             if faults != 0 {
-                raise("SMART_BATTERY_FAULT", "HIGH", format!("Smart battery fault 0x{faults:X}"), "The BMU reported a nonzero fault bitmask. Land and inspect the pack.".into()).await;
+                raise(
+                    "SMART_BATTERY_FAULT",
+                    "HIGH",
+                    format!("Smart battery fault 0x{faults:X}"),
+                    "The BMU reported a nonzero fault bitmask. Land and inspect the pack.".into(),
+                )
+                .await;
             }
         }
         if let Some(state) = sb.get("charge_state").and_then(|v| v.as_str()) {
@@ -178,33 +239,82 @@ async fn evaluate_alerts(st: &TelState, drone_id: uuid::Uuid, org: uuid::Uuid, t
         }
         if let Some(min_v) = sb.get("min_cell_v").and_then(|v| v.as_f64()) {
             if min_v < 3.3 {
-                raise("CELL_VOLTAGE_LOW", "WARNING", format!("Weakest cell {min_v:.2} V"), "A pack cell is below 3.3 V. Plan landing and inspect the battery.".into()).await;
+                raise(
+                    "CELL_VOLTAGE_LOW",
+                    "WARNING",
+                    format!("Weakest cell {min_v:.2} V"),
+                    "A pack cell is below 3.3 V. Plan landing and inspect the battery.".into(),
+                )
+                .await;
             }
         }
     }
     // FMU sensor degradation (SYS_STATUS enabled-but-unhealthy sensors).
     if let Some(sh) = &t.sensor_health {
-        let degraded: Vec<String> = sh.get("degraded").and_then(|v| v.as_array())
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+        let degraded: Vec<String> = sh
+            .get("degraded")
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
             .unwrap_or_default();
         if !degraded.is_empty() {
-            raise("FMU_SENSOR_DEGRADED", "HIGH", "FMU sensor degraded".into(), format!("Enabled sensors reporting errors: {}.", degraded.join(", "))).await;
+            raise(
+                "FMU_SENSOR_DEGRADED",
+                "HIGH",
+                "FMU sensor degraded".into(),
+                format!("Enabled sensors reporting errors: {}.", degraded.join(", ")),
+            )
+            .await;
         }
     }
     // Payload bus: gimbal failure flags.
-    if let Some(ff) = t.payload.as_ref().and_then(|p| p.get("gimbal")).and_then(|g| g.get("failure_flags")).and_then(|v| v.as_u64()) {
+    if let Some(ff) = t
+        .payload
+        .as_ref()
+        .and_then(|p| p.get("gimbal"))
+        .and_then(|g| g.get("failure_flags"))
+        .and_then(|v| v.as_u64())
+    {
         if ff != 0 {
-            raise("GIMBAL_FAULT", "WARNING", format!("Gimbal fault 0x{ff:X}"), "The payload gimbal reported failure flags.".into()).await;
+            raise(
+                "GIMBAL_FAULT",
+                "WARNING",
+                format!("Gimbal fault 0x{ff:X}"),
+                "The payload gimbal reported failure flags.".into(),
+            )
+            .await;
         }
     }
     // State-estimator (EKF) degradation reported by the FMU.
     if let Some(sh) = &t.sensor_health {
-        if sh.get("ekf").and_then(|e| e.get("degraded")).and_then(|v| v.as_bool()) == Some(true) {
+        if sh
+            .get("ekf")
+            .and_then(|e| e.get("degraded"))
+            .and_then(|v| v.as_bool())
+            == Some(true)
+        {
             let flags = sh["ekf"]["flags"].as_u64().unwrap_or(0);
             raise("EKF_DEGRADED", "HIGH", format!("EKF degraded (flags 0x{flags:X})"), "The estimator reports attitude/velocity/position errors. Check GPS/compass health before relying on AUTO/GUIDED modes.".into()).await;
         }
     }
-    if let Some(fix) = t.gps_fix { if fix < 3 { raise("GPS_DEGRADED", "HIGH", "Poor GPS fix".into(), format!("GPS fix type {fix}, {} satellites", t.satellites.unwrap_or(0)).into()).await; } }
+    if let Some(fix) = t.gps_fix {
+        if fix < 3 {
+            raise(
+                "GPS_DEGRADED",
+                "HIGH",
+                "Poor GPS fix".into(),
+                format!(
+                    "GPS fix type {fix}, {} satellites",
+                    t.satellites.unwrap_or(0)
+                )
+                .into(),
+            )
+            .await;
+        }
+    }
     if let (Some(lat), Some(lng)) = (t.lat, t.lng) {
         // Geofence: outside all active circle fences for the org -> violation
         let inside: i64 = sqlx::query_scalar(
@@ -214,21 +324,53 @@ async fn evaluate_alerts(st: &TelState, drone_id: uuid::Uuid, org: uuid::Uuid, t
         let fences: i64 = sqlx::query_scalar("SELECT count(*) FROM geofences WHERE organization_id=$1 AND is_active AND kind='circle'")
             .bind(org).fetch_one(&st.app.pool).await.unwrap_or(0);
         if fences > 0 && inside == 0 {
-            raise("GEOFENCE_VIOLATION", "HIGH", "Outside operating area".into(), "Drone position is outside every active geofence circle.".into()).await;
+            raise(
+                "GEOFENCE_VIOLATION",
+                "HIGH",
+                "Outside operating area".into(),
+                "Drone position is outside every active geofence circle.".into(),
+            )
+            .await;
         }
         if let Some(alt) = t.altitude {
-            let max_alt: Option<f64> = sqlx::query_scalar("SELECT max(max_altitude_m) FROM geofences WHERE organization_id=$1 AND is_active").bind(org).fetch_one(&st.app.pool).await.ok().flatten();
-            if let Some(m) = max_alt { if alt > m { raise("GEOFENCE_VIOLATION", "HIGH", "Above maximum altitude".into(), format!("Altitude {alt:.1} m exceeds limit {m:.0} m.").into()).await; } }
+            let max_alt: Option<f64> = sqlx::query_scalar(
+                "SELECT max(max_altitude_m) FROM geofences WHERE organization_id=$1 AND is_active",
+            )
+            .bind(org)
+            .fetch_one(&st.app.pool)
+            .await
+            .ok()
+            .flatten();
+            if let Some(m) = max_alt {
+                if alt > m {
+                    raise(
+                        "GEOFENCE_VIOLATION",
+                        "HIGH",
+                        "Above maximum altitude".into(),
+                        format!("Altitude {alt:.1} m exceeds limit {m:.0} m.").into(),
+                    )
+                    .await;
+                }
+            }
         }
     }
 }
 
-async fn ingest(State(st): State<TelState>, Path(id): Path<uuid::Uuid>,
-                headers: axum::http::HeaderMap, Json(body): Json<TelemetryIn>) -> ApiResult<axum::response::Response> {
+async fn ingest(
+    State(st): State<TelState>,
+    Path(id): Path<uuid::Uuid>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<TelemetryIn>,
+) -> ApiResult<axum::response::Response> {
     // Device ingest: either an authenticated operator JWT or the shared ingest key.
     let authed = headers.get("authorization").is_some()
-        || headers.get("x-ingest-key").map(|v| v.to_str().unwrap_or("") == st.app.cfg.ingest_key).unwrap_or(false);
-    if !authed { return Err(ApiError::Unauthorized); }
+        || headers
+            .get("x-ingest-key")
+            .map(|v| v.to_str().unwrap_or("") == st.app.cfg.ingest_key)
+            .unwrap_or(false);
+    if !authed {
+        return Err(ApiError::Unauthorized);
+    }
     if let (Some(lat), Some(lng)) = (body.lat, body.lng) {
         if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
             return Err(ApiError::Validation("invalid coordinates".into()));
@@ -237,10 +379,16 @@ async fn ingest(State(st): State<TelState>, Path(id): Path<uuid::Uuid>,
     let (org, integration, _status) = drone_org(&st.app.pool, id).await?;
     let source = body.source.clone().unwrap_or(integration);
     let accepted = persist(&st, id, org, &body, &source).await?;
-    Ok(ok(serde_json::json!({"accepted": accepted, "duplicate": !accepted})))
+    Ok(ok(
+        serde_json::json!({"accepted": accepted, "duplicate": !accepted}),
+    ))
 }
 
-async fn latest(State(st): State<TelState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn latest(
+    State(st): State<TelState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     drone_org(&st.app.pool, id).await?;
     let row: Option<serde_json::Value> = sqlx::query_scalar(
         "SELECT row_to_json(t) FROM (SELECT * FROM telemetry_events WHERE drone_id=$1 ORDER BY event_time DESC LIMIT 1) t",
@@ -249,9 +397,18 @@ async fn latest(State(st): State<TelState>, user: AuthUser, Path(id): Path<uuid:
     Ok(ok(row.unwrap_or_else(|| serde_json::json!({"drone_id": id, "available": false, "note": "no telemetry received yet"}))))
 }
 
-async fn history(State(st): State<TelState>, _user: AuthUser, Path(id): Path<uuid::Uuid>, Query(q): Query<HashMap<String, String>>) -> ApiResult<axum::response::Response> {
+async fn history(
+    State(st): State<TelState>,
+    _user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult<axum::response::Response> {
     drone_org(&st.app.pool, id).await?;
-    let limit: i64 = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(200).clamp(1, 5000);
+    let limit: i64 = q
+        .get("limit")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200)
+        .clamp(1, 5000);
     let from: Option<chrono::DateTime<chrono::Utc>> = q.get("from").and_then(|v| v.parse().ok());
     let to: Option<chrono::DateTime<chrono::Utc>> = q.get("to").and_then(|v| v.parse().ok());
     let rows: Vec<serde_json::Value> = sqlx::query_scalar(
@@ -260,47 +417,128 @@ async fn history(State(st): State<TelState>, _user: AuthUser, Path(id): Path<uui
     Ok(ok(rows))
 }
 
-async fn positions(State(st): State<TelState>, _user: AuthUser, Path(id): Path<uuid::Uuid>, Query(q): Query<HashMap<String, String>>) -> ApiResult<axum::response::Response> {
+async fn positions(
+    State(st): State<TelState>,
+    _user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+    Query(q): Query<HashMap<String, String>>,
+) -> ApiResult<axum::response::Response> {
     drone_org(&st.app.pool, id).await?;
-    let limit: i64 = q.get("limit").and_then(|v| v.parse().ok()).unwrap_or(500).clamp(1, 10000);
+    let limit: i64 = q
+        .get("limit")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(500)
+        .clamp(1, 10000);
     let rows: Vec<serde_json::Value> = sqlx::query_scalar(
         "SELECT row_to_json(p) FROM (SELECT * FROM (SELECT lat,lng,altitude,heading,event_time FROM telemetry_positions WHERE drone_id=$1 ORDER BY event_time DESC LIMIT $2) recent ORDER BY event_time ASC) p",
     ).bind(id).bind(limit).fetch_all(&st.app.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(ok(rows))
 }
 
-async fn sensors(State(st): State<TelState>, _user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn sensors(
+    State(st): State<TelState>,
+    _user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     drone_org(&st.app.pool, id).await?;
     let row: Option<serde_json::Value> = sqlx::query_scalar(
         "SELECT row_to_json(t) FROM (SELECT imu,compass_status,barometer,sensor_health,motor_status,fc_warnings,camera_status,payload,event_time FROM telemetry_events WHERE drone_id=$1 ORDER BY event_time DESC LIMIT 1) t",
     ).bind(id).fetch_optional(&st.app.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
-    Ok(ok(row.unwrap_or_else(|| serde_json::json!({"available": false}))))
+    Ok(ok(row.unwrap_or_else(
+        || serde_json::json!({"available": false}),
+    )))
 }
 
-async fn fleet_tracking(State(st): State<TelState>, user: AuthUser) -> ApiResult<axum::response::Response> {
+async fn fleet_tracking(
+    State(st): State<TelState>,
+    user: AuthUser,
+) -> ApiResult<axum::response::Response> {
     let rows: Vec<serde_json::Value> = sqlx::query_scalar(
         "SELECT row_to_json(d) FROM (SELECT id,drone_code,name,manufacturer,model,status,health_status,flight_mode,integration_type,last_lat AS lat,last_lng AS lng,last_altitude AS altitude,battery_pct,signal_strength,last_seen_at,home_lat,home_lng FROM drones WHERE organization_id=$1 AND archived_at IS NULL ORDER BY name) d",
     ).bind(user.org_id).fetch_all(&st.app.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(ok(rows))
 }
 
-async fn one_tracking(State(st): State<TelState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn one_tracking(
+    State(st): State<TelState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     let row: Option<serde_json::Value> = sqlx::query_scalar(
         "SELECT row_to_json(d) FROM (SELECT id,drone_code,name,status,health_status,flight_mode,integration_type,last_lat AS lat,last_lng AS lng,last_altitude AS altitude,battery_pct,signal_strength,last_seen_at,home_lat,home_lng FROM drones WHERE id=$1 AND organization_id=$2) d",
     ).bind(id).bind(user.org_id).fetch_optional(&st.app.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(ok(row.ok_or(ApiError::NotFound)?))
 }
 
-async fn ws_fleet(State(st): State<TelState>, ws: WebSocketUpgrade, Query(q): Query<HashMap<String, String>>) -> Result<axum::response::Response, ApiError> {
-    let token = q.get("token").cloned().unwrap_or_default();
-    let claims = decode_token(&st.app.cfg, &token)?;
-    if claims.typ != "access" { return Err(ApiError::Unauthorized); }
-    let org = claims.org_id.clone();
+/// Short-lived, single-use ticket for browser WebSocket connections, so the
+/// long-lived access token never appears in a URL. Stored in Redis with a
+/// 30 s TTL and consumed atomically (GETDEL) by the WebSocket handler.
+const WS_TICKET_PREFIX: &str = "ws:ticket:";
+const WS_TICKET_TTL_SECS: u64 = 30;
+
+async fn ws_ticket(
+    State(st): State<TelState>,
+    user: AuthUser,
+) -> ApiResult<axum::response::Response> {
+    let ticket = uuid::Uuid::new_v4().to_string();
+    let payload = serde_json::json!({
+        "user_id": user.user_id,
+        "email": user.email,
+        "organization_id": user.org_id,
+        "role": user.role,
+    })
+    .to_string();
+    if !st
+        .app
+        .redis_set_ex(
+            &format!("{WS_TICKET_PREFIX}{ticket}"),
+            &payload,
+            WS_TICKET_TTL_SECS,
+        )
+        .await
+    {
+        return Err(ApiError::Unavailable(
+            "WebSocket tickets require Redis".into(),
+        ));
+    }
+    Ok(ok(
+        serde_json::json!({"ticket": ticket, "expires_in": WS_TICKET_TTL_SECS}),
+    ))
+}
+
+async fn ws_fleet(
+    State(st): State<TelState>,
+    ws: WebSocketUpgrade,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<axum::response::Response, ApiError> {
+    let ticket = q.get("ticket").cloned().unwrap_or_default();
+    if ticket.is_empty() {
+        return Err(ApiError::Unauthorized);
+    }
+    let raw = st
+        .app
+        .redis_take(&format!("{WS_TICKET_PREFIX}{ticket}"))
+        .await
+        .ok_or(ApiError::Unauthorized)?;
+    let v: serde_json::Value = serde_json::from_str(&raw).map_err(|_| ApiError::Unauthorized)?;
+    let org = v["organization_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    if org.is_empty() {
+        return Err(ApiError::Unauthorized);
+    }
     Ok(ws.on_upgrade(move |socket| handle_ws(socket, st.tx.subscribe(), org)))
 }
 
 async fn handle_ws(mut socket: WebSocket, mut rx: broadcast::Receiver<String>, org: String) {
-    let _ = socket.send(Message::Text(serde_json::json!({"type":"connected","organization_id":org}).to_string().into())).await;
+    let _ = socket
+        .send(Message::Text(
+            serde_json::json!({"type":"connected","organization_id":org})
+                .to_string()
+                .into(),
+        ))
+        .await;
     loop {
         tokio::select! {
             msg = rx.recv() => {
@@ -324,14 +562,29 @@ async fn handle_ws(mut socket: WebSocket, mut rx: broadcast::Receiver<String>, o
 // ---------------------------------------------------------- MAVLink bridge
 /// MAV_SYS_STATUS_SENSOR bit -> human name (common dialect).
 const SENSOR_BITS: &[(u32, &str)] = &[
-    (1, "3D_GYRO"), (2, "3D_ACCEL"), (4, "3D_MAG"), (8, "ABSOLUTE_PRESSURE"),
-    (16, "DIFFERENTIAL_PRESSURE"), (32, "GPS"), (64, "OPTICAL_FLOW"),
-    (128, "VISION_POSITION"), (256, "LASER_POSITION"), (512, "EXTERNAL_GROUND_TRUTH"),
-    (1024, "ANGULAR_RATE_CONTROL"), (2048, "ATTITUDE_STABILIZATION"),
-    (4096, "YAW_POSITION"), (8192, "Z_ALTITUDE_CONTROL"), (16384, "XY_POSITION_CONTROL"),
-    (32768, "MOTOR_OUTPUTS"), (65536, "RC_RECEIVER"),
-    (131072, "3D_GYRO2"), (262144, "3D_ACCEL2"), (524288, "3D_MAG2"),
-    (33554432, "BATTERY"), (67108864, "PROXIMITY"), (134217728, "SATCOM"),
+    (1, "3D_GYRO"),
+    (2, "3D_ACCEL"),
+    (4, "3D_MAG"),
+    (8, "ABSOLUTE_PRESSURE"),
+    (16, "DIFFERENTIAL_PRESSURE"),
+    (32, "GPS"),
+    (64, "OPTICAL_FLOW"),
+    (128, "VISION_POSITION"),
+    (256, "LASER_POSITION"),
+    (512, "EXTERNAL_GROUND_TRUTH"),
+    (1024, "ANGULAR_RATE_CONTROL"),
+    (2048, "ATTITUDE_STABILIZATION"),
+    (4096, "YAW_POSITION"),
+    (8192, "Z_ALTITUDE_CONTROL"),
+    (16384, "XY_POSITION_CONTROL"),
+    (32768, "MOTOR_OUTPUTS"),
+    (65536, "RC_RECEIVER"),
+    (131072, "3D_GYRO2"),
+    (262144, "3D_ACCEL2"),
+    (524288, "3D_MAG2"),
+    (33554432, "BATTERY"),
+    (67108864, "PROXIMITY"),
+    (134217728, "SATCOM"),
     (1073741824, "PROPULSION"),
 ];
 
@@ -339,7 +592,11 @@ const SENSOR_BITS: &[(u32, &str)] = &[
 fn sensor_health_json(s: &mavlink::MavState) -> Option<serde_json::Value> {
     let (present, enabled, health) = (s.sensors_present?, s.sensors_enabled?, s.sensors_health?);
     let names = |mask: u32| -> Vec<&'static str> {
-        SENSOR_BITS.iter().filter(|(bit, _)| mask & bit != 0).map(|(_, n)| *n).collect()
+        SENSOR_BITS
+            .iter()
+            .filter(|(bit, _)| mask & bit != 0)
+            .map(|(_, n)| *n)
+            .collect()
     };
     let degraded = enabled & !health;
     let mut doc = serde_json::json!({
@@ -350,7 +607,11 @@ fn sensor_health_json(s: &mavlink::MavState) -> Option<serde_json::Value> {
         "degraded": names(degraded),
         "degraded_mask": degraded,
     });
-    if let (Some(p), Some(e), Some(h)) = (s.sensors_present_ext, s.sensors_enabled_ext, s.sensors_health_ext) {
+    if let (Some(p), Some(e), Some(h)) = (
+        s.sensors_present_ext,
+        s.sensors_enabled_ext,
+        s.sensors_health_ext,
+    ) {
         doc["present_extended_mask"] = serde_json::json!(p);
         doc["enabled_extended_mask"] = serde_json::json!(e);
         doc["health_extended_mask"] = serde_json::json!(h);
@@ -377,12 +638,20 @@ fn smart_battery_json(s: &mavlink::MavState) -> Option<serde_json::Value> {
         return None;
     }
     let (min_v, max_v, avg_v) = if cells.is_empty() {
-        (serde_json::Value::Null, serde_json::Value::Null, serde_json::Value::Null)
+        (
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+            serde_json::Value::Null,
+        )
     } else {
         let min = cells.iter().cloned().fold(f64::INFINITY, f64::min);
         let max = cells.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
         let avg = cells.iter().sum::<f64>() / cells.len() as f64;
-        (serde_json::json!(min), serde_json::json!(max), serde_json::json!(avg))
+        (
+            serde_json::json!(min),
+            serde_json::json!(max),
+            serde_json::json!(avg),
+        )
     };
     Some(serde_json::json!({
         "battery_id": s.battery_id,
@@ -445,16 +714,18 @@ fn payload_state_json(s: &mavlink::MavState) -> serde_json::Value {
 }
 
 fn camera_status_json(s: &mavlink::MavState) -> Option<serde_json::Value> {
-    s.camera_info.as_ref().map(|c| serde_json::json!({
-        "vendor": c.vendor_name, "model": c.model_name,
-        "firmware_version": c.firmware_version,
-        "focal_length_mm": c.focal_length_mm,
-        "sensor_size_mm": [c.sensor_size_h_mm, c.sensor_size_v_mm],
-        "resolution": [c.resolution_h, c.resolution_v],
-        "lens_id": c.lens_id, "flags": c.flags,
-        "definition_uri": c.cam_definition_uri,
-        "gimbal_device_id": c.gimbal_device_id, "camera_device_id": c.camera_device_id,
-    }))
+    s.camera_info.as_ref().map(|c| {
+        serde_json::json!({
+            "vendor": c.vendor_name, "model": c.model_name,
+            "firmware_version": c.firmware_version,
+            "focal_length_mm": c.focal_length_mm,
+            "sensor_size_mm": [c.sensor_size_h_mm, c.sensor_size_v_mm],
+            "resolution": [c.resolution_h, c.resolution_v],
+            "lens_id": c.lens_id, "flags": c.flags,
+            "definition_uri": c.cam_definition_uri,
+            "gimbal_device_id": c.gimbal_device_id, "camera_device_id": c.camera_device_id,
+        })
+    })
 }
 
 /// Map accumulated MAVLink state to the platform's normalized telemetry.
@@ -480,30 +751,48 @@ fn mav_to_telemetry(s: &mavlink::MavState, seq: i64, flight_secs: Option<f64>) -
     TelemetryIn {
         sequence: Some(seq),
         event_time: None,
-        lat: s.lat, lng: s.lng,
+        lat: s.lat,
+        lng: s.lng,
         altitude: s.relative_altitude.or(s.altitude_msl),
         relative_altitude: s.relative_altitude,
         ground_speed: s.ground_speed,
         vertical_speed: s.vertical_speed,
-        heading, pitch: s.pitch, roll: s.roll, yaw: s.yaw,
-        flight_mode: s.flight_mode(), armed: s.armed,
+        heading,
+        pitch: s.pitch,
+        roll: s.roll,
+        yaw: s.yaw,
+        flight_mode: s.flight_mode(),
+        armed: s.armed,
         flight_duration_secs: flight_secs,
         mission_progress: None,
-        gps_fix: s.gps_fix, satellites: s.satellites, gps_accuracy: s.eph,
-        battery_pct: s.battery_pct, battery_voltage: s.voltage_v, battery_current: s.current_a,
+        gps_fix: s.gps_fix,
+        satellites: s.satellites,
+        gps_accuracy: s.eph,
+        battery_pct: s.battery_pct,
+        battery_voltage: s.voltage_v,
+        battery_current: s.current_a,
         battery_temp: s.battery_temp,
-        battery_remaining_secs: s.battery_time_remaining_s.filter(|v| *v >= 0).map(|v| v as f64),
+        battery_remaining_secs: s
+            .battery_time_remaining_s
+            .filter(|v| *v >= 0)
+            .map(|v| v as f64),
         battery_health: None,
-        signal_strength: None, latency_ms: None, link_quality: None, packet_loss: None,
+        signal_strength: None,
+        latency_ms: None,
+        link_quality: None,
+        packet_loss: None,
         imu: match (s.imu_accel_ms2, s.imu_gyro_rad_s) {
             (Some(accel), Some(gyro)) => Some(serde_json::json!({
                 "accel_ms2": accel, "gyro_rad_s": gyro,
                 "mag_gauss": s.imu_mag_gauss, "temperature_c": s.imu_temperature_c,
             })),
             _ => None,
-        }, compass_status: None, barometer: None,
+        },
+        compass_status: None,
+        barometer: None,
         sensor_health: sensor_health_json(s),
-        motor_status: None, fc_warnings: None,
+        motor_status: None,
+        fc_warnings: None,
         camera_status: camera_status_json(s),
         payload: Some(payload_state_json(s)),
         raw: Some(raw),
@@ -517,7 +806,13 @@ async fn handle_mav_ack(st: &TelState, drone_id: uuid::Uuid, ack: &mavlink::Comm
     let row: Option<(uuid::Uuid,)> = sqlx::query_as(
         "SELECT id FROM flight_commands WHERE drone_id=$1 AND (payload->>'mav_cmd')::int=$2 \
          AND status IN ('SENT','APPROVED') ORDER BY created_at DESC LIMIT 1",
-    ).bind(drone_id).bind(ack.command as i32).fetch_optional(&st.app.pool).await.ok().flatten();
+    )
+    .bind(drone_id)
+    .bind(ack.command as i32)
+    .fetch_optional(&st.app.pool)
+    .await
+    .ok()
+    .flatten();
     let Some((cid,)) = row else { return };
     let accepted = ack.result == 0;
     let status = if accepted { "ACKNOWLEDGED" } else { "FAILED" };
@@ -526,9 +821,16 @@ async fn handle_mav_ack(st: &TelState, drone_id: uuid::Uuid, ack: &mavlink::Comm
         .bind(if accepted { String::new() } else { format!("MAVLink COMMAND_ACK: {}", ack.result_label()) })
         .bind(cid).execute(&st.app.pool).await.ok();
     sqlx::query("INSERT INTO flight_command_events (command_id,status,detail) VALUES ($1,$2,$3)")
-        .bind(cid).bind(status)
-        .bind(format!("vehicle answered COMMAND {} with {}", ack.command, ack.result_label()))
-        .execute(&st.app.pool).await.ok();
+        .bind(cid)
+        .bind(status)
+        .bind(format!(
+            "vehicle answered COMMAND {} with {}",
+            ack.command,
+            ack.result_label()
+        ))
+        .execute(&st.app.pool)
+        .await
+        .ok();
 }
 
 // ---------------------------------------------------------- mission upload
@@ -547,7 +849,10 @@ const UPLOAD_STEP_TIMEOUT: Duration = Duration::from_secs(5);
 /// Build the upload state machine from a queued job. Sequences are assigned
 /// here: for ArduPilot, sequence 0 is the home position, so a home item is
 /// prepended and the real waypoints shift to 1..N (PX4 has no such rule).
-fn mission_upload_from_job(job: &str, state: &mavlink::MavState) -> Option<(mavlink::MissionUpload, String, String)> {
+fn mission_upload_from_job(
+    job: &str,
+    state: &mavlink::MavState,
+) -> Option<(mavlink::MissionUpload, String, String)> {
     let v: serde_json::Value = serde_json::from_str(job).ok()?;
     let mission_id = v["mission_id"].as_str()?.to_string();
     let upload_id = v["upload_id"].as_str().unwrap_or_default().to_string();
@@ -558,28 +863,67 @@ fn mission_upload_from_job(job: &str, state: &mavlink::MavState) -> Option<(mavl
         if let Some(home) = v.get("home").filter(|h| !h.is_null()) {
             if let (Some(lat), Some(lng)) = (home["lat"].as_f64(), home["lng"].as_f64()) {
                 let alt = home["alt"].as_f64().unwrap_or(0.0);
-                items.push(mavlink::MissionItemInt::waypoint(0, lat, lng, alt, target_system, target_component));
+                items.push(mavlink::MissionItemInt::waypoint(
+                    0,
+                    lat,
+                    lng,
+                    alt,
+                    target_system,
+                    target_component,
+                ));
             }
         }
     }
     for it in v["items"].as_array()? {
-        let (Some(lat), Some(lng)) = (it["lat"].as_f64(), it["lng"].as_f64()) else { return None };
+        let (Some(lat), Some(lng)) = (it["lat"].as_f64(), it["lng"].as_f64()) else {
+            return None;
+        };
         let alt = it["alt"].as_f64().unwrap_or(50.0);
-        let mut item = mavlink::MissionItemInt::waypoint(items.len() as u16, lat, lng, alt, target_system, target_component);
-        if let Some(cmd) = it["command"].as_u64() { item.command = cmd as u16; }
-        if let Some(fr) = it["frame"].as_u64() { item.frame = fr as u8; }
+        let mut item = mavlink::MissionItemInt::waypoint(
+            items.len() as u16,
+            lat,
+            lng,
+            alt,
+            target_system,
+            target_component,
+        );
+        if let Some(cmd) = it["command"].as_u64() {
+            item.command = cmd as u16;
+        }
+        if let Some(fr) = it["frame"].as_u64() {
+            item.frame = fr as u8;
+        }
         items.push(item);
     }
-    if items.is_empty() { return None; }
-    Some((mavlink::MissionUpload::new(items, target_system, target_component), mission_id, upload_id))
+    if items.is_empty() {
+        return None;
+    }
+    Some((
+        mavlink::MissionUpload::new(items, target_system, target_component),
+        mission_id,
+        upload_id,
+    ))
 }
 
 /// Encode the frames for one state-machine step (advances the bridge tx seq).
-fn mission_step_frames(step: &mavlink::MissionUploadStep, upload: &mavlink::MissionUpload, tx_seq: &mut u8) -> Vec<Vec<u8>> {
+fn mission_step_frames(
+    step: &mavlink::MissionUploadStep,
+    upload: &mavlink::MissionUpload,
+    tx_seq: &mut u8,
+) -> Vec<Vec<u8>> {
     let mut frames = Vec::new();
     match step {
         mavlink::MissionUploadStep::SendCount { count } => {
-            frames.push(mavlink::mission_count_frame(*tx_seq, upload.target_system(), upload.target_component(), *count, upload.mission_type()).encode());
+            frames.push(
+                mavlink::mission_count_frame(
+                    *tx_seq,
+                    upload.target_system(),
+                    upload.target_component(),
+                    *count,
+                    upload.mission_type(),
+                )
+                .encode(),
+            );
             *tx_seq = tx_seq.wrapping_add(1);
         }
         mavlink::MissionUploadStep::SendItem { seq, int } => {
@@ -594,7 +938,15 @@ fn mission_step_frames(step: &mavlink::MissionUploadStep, upload: &mavlink::Miss
             }
         }
         mavlink::MissionUploadStep::SendAck { result } => {
-            frames.push(mavlink::mission_ack_frame(*tx_seq, upload.target_system(), upload.target_component(), *result).encode());
+            frames.push(
+                mavlink::mission_ack_frame(
+                    *tx_seq,
+                    upload.target_system(),
+                    upload.target_component(),
+                    *result,
+                )
+                .encode(),
+            );
             *tx_seq = tx_seq.wrapping_add(1);
         }
         _ => {}
@@ -603,26 +955,56 @@ fn mission_step_frames(step: &mavlink::MissionUploadStep, upload: &mavlink::Miss
 }
 
 /// Progress document for a step, or None when there is nothing to report.
-fn mission_step_status(step: &mavlink::MissionUploadStep, upload: &mavlink::MissionUpload, upload_id: &str) -> Option<serde_json::Value> {
-    let base = |state: &str, message: String| serde_json::json!({
-        "state": state,
-        "upload_id": upload_id,
-        "total": upload.count(),
-        "message": message,
-        "updated_at": chrono::Utc::now(),
-    });
+fn mission_step_status(
+    step: &mavlink::MissionUploadStep,
+    upload: &mavlink::MissionUpload,
+    upload_id: &str,
+) -> Option<serde_json::Value> {
+    let base = |state: &str, message: String| {
+        serde_json::json!({
+            "state": state,
+            "upload_id": upload_id,
+            "total": upload.count(),
+            "message": message,
+            "updated_at": chrono::Utc::now(),
+        })
+    };
     match step {
-        mavlink::MissionUploadStep::SendCount { count } =>
-            Some(base("UPLOADING", format!("MISSION_COUNT sent ({count} items); waiting for mission request"))),
+        mavlink::MissionUploadStep::SendCount { count } => Some(base(
+            "UPLOADING",
+            format!("MISSION_COUNT sent ({count} items); waiting for mission request"),
+        )),
         mavlink::MissionUploadStep::SendItem { seq, .. } => {
-            let mut v = base("UPLOADING", format!("Sent mission item {}/{}, waiting for next request", seq + 1, upload.count()));
+            let mut v = base(
+                "UPLOADING",
+                format!(
+                    "Sent mission item {}/{}, waiting for next request",
+                    seq + 1,
+                    upload.count()
+                ),
+            );
             v["sent"] = serde_json::json!(seq + 1);
             Some(v)
         }
-        mavlink::MissionUploadStep::SendAck { result } =>
-            Some(base("REJECTED", format!("Vehicle requested an invalid sequence; answered MISSION_ACK {}", mavlink::mission_result_label(*result)))),
-        mavlink::MissionUploadStep::Finished { accepted, result, reason } => {
-            let state = if *accepted { "ACCEPTED" } else if *result == 255 { "TIMEOUT" } else { "REJECTED" };
+        mavlink::MissionUploadStep::SendAck { result } => Some(base(
+            "REJECTED",
+            format!(
+                "Vehicle requested an invalid sequence; answered MISSION_ACK {}",
+                mavlink::mission_result_label(*result)
+            ),
+        )),
+        mavlink::MissionUploadStep::Finished {
+            accepted,
+            result,
+            reason,
+        } => {
+            let state = if *accepted {
+                "ACCEPTED"
+            } else if *result == 255 {
+                "TIMEOUT"
+            } else {
+                "REJECTED"
+            };
             let mut v = base(state, format!("Vehicle answered MISSION_ACK: {reason}"));
             v["result"] = serde_json::json!(result);
             Some(v)
@@ -631,7 +1013,11 @@ fn mission_step_status(step: &mavlink::MissionUploadStep, upload: &mavlink::Miss
     }
 }
 
-async fn set_mission_upload_status(conn: Option<&mut redis::aio::MultiplexedConnection>, mission_id: &str, status: &serde_json::Value) {
+async fn set_mission_upload_status(
+    conn: Option<&mut redis::aio::MultiplexedConnection>,
+    mission_id: &str,
+    status: &serde_json::Value,
+) {
     if let Some(conn) = conn {
         let _: Result<(), _> = redis::cmd("SETEX")
             .arg(format!("mavlink:mission:status:{mission_id}"))
@@ -645,12 +1031,16 @@ async fn set_mission_upload_status(conn: Option<&mut redis::aio::MultiplexedConn
 /// Terminal upload states are also recorded on the mission timeline.
 async fn record_upload_event(st: &TelState, mission_id: &str, status: &serde_json::Value) {
     if let Ok(mid) = uuid::Uuid::parse_str(mission_id) {
-        let _ = sqlx::query("INSERT INTO mission_events (mission_id,event,detail) VALUES ($1,$2,$3)")
-            .bind(mid)
-            .bind(format!("UPLOAD_{}", status["state"].as_str().unwrap_or("UPDATE")))
-            .bind(status)
-            .execute(&st.app.pool)
-            .await;
+        let _ =
+            sqlx::query("INSERT INTO mission_events (mission_id,event,detail) VALUES ($1,$2,$3)")
+                .bind(mid)
+                .bind(format!(
+                    "UPLOAD_{}",
+                    status["state"].as_str().unwrap_or("UPDATE")
+                ))
+                .bind(status)
+                .execute(&st.app.pool)
+                .await;
     }
 }
 
@@ -706,7 +1096,13 @@ struct ActiveDownload {
 
 /// Persist a finished parameter exchange: merge values into the drone's
 /// parameter document and publish the terminal status.
-async fn finish_param(st: &TelState, drone_id: uuid::Uuid, ap: ActiveParam, state: &str, message: String) {
+async fn finish_param(
+    st: &TelState,
+    drone_id: uuid::Uuid,
+    ap: ActiveParam,
+    state: &str,
+    message: String,
+) {
     let params_key = format!("mavlink:params:{drone_id}");
     let mut doc: serde_json::Value = match st.app.redis_get(&params_key).await {
         Some(s) => serde_json::from_str(&s).unwrap_or_else(|_| serde_json::json!({"params": {}})),
@@ -726,10 +1122,20 @@ async fn finish_param(st: &TelState, drone_id: uuid::Uuid, ap: ActiveParam, stat
         "received": ap.received.len(), "total": ap.total, "message": message,
         "updated_at": chrono::Utc::now(),
     });
-    st.app.redis_set(&format!("mavlink:param:status:{drone_id}"), &status.to_string(), 600).await;
+    st.app
+        .redis_set(
+            &format!("mavlink:param:status:{drone_id}"),
+            &status.to_string(),
+            600,
+        )
+        .await;
 }
 
-fn download_step_frames(step: &mavlink::MissionDownloadStep, dl: &mavlink::MissionDownload, tx_seq: &mut u8) -> Vec<Vec<u8>> {
+fn download_step_frames(
+    step: &mavlink::MissionDownloadStep,
+    dl: &mavlink::MissionDownload,
+    tx_seq: &mut u8,
+) -> Vec<Vec<u8>> {
     let mut frames = Vec::new();
     let bump = |tx_seq: &mut u8| {
         let s = *tx_seq;
@@ -738,15 +1144,31 @@ fn download_step_frames(step: &mavlink::MissionDownloadStep, dl: &mavlink::Missi
     };
     match step {
         mavlink::MissionDownloadStep::SendRequestList => {
-            let f = mavlink::mission_request_list_frame(bump(tx_seq), dl.target_system(), dl.target_component(), dl.mission_type());
+            let f = mavlink::mission_request_list_frame(
+                bump(tx_seq),
+                dl.target_system(),
+                dl.target_component(),
+                dl.mission_type(),
+            );
             frames.push(f.encode());
         }
         mavlink::MissionDownloadStep::SendRequest { seq, int } => {
-            let f = mavlink::mission_request_frame(bump(tx_seq), dl.target_system(), dl.target_component(), *seq, *int);
+            let f = mavlink::mission_request_frame(
+                bump(tx_seq),
+                dl.target_system(),
+                dl.target_component(),
+                *seq,
+                *int,
+            );
             frames.push(f.encode());
         }
         mavlink::MissionDownloadStep::SendAck { result } => {
-            let f = mavlink::mission_ack_frame(bump(tx_seq), dl.target_system(), dl.target_component(), *result);
+            let f = mavlink::mission_ack_frame(
+                bump(tx_seq),
+                dl.target_system(),
+                dl.target_component(),
+                *result,
+            );
             frames.push(f.encode());
         }
         _ => {}
@@ -764,20 +1186,38 @@ fn mission_item_json(it: &mavlink::MissionItemInt) -> serde_json::Value {
 }
 
 /// Persist a finished mission download (status + result document).
-async fn finish_download(st: &TelState, drone_id: uuid::Uuid, ad: ActiveDownload, state: &str, message: String) {
+async fn finish_download(
+    st: &TelState,
+    drone_id: uuid::Uuid,
+    ad: ActiveDownload,
+    state: &str,
+    message: String,
+) {
     let items: Vec<serde_json::Value> = ad.dl.items().iter().map(mission_item_json).collect();
     let result = serde_json::json!({
         "state": state, "request_id": ad.request_id,
         "total": ad.dl.expected(), "received": items.len(), "items": items,
         "message": message, "updated_at": chrono::Utc::now(),
     });
-    st.app.redis_set(&format!("mavlink:missiondl:result:{drone_id}"), &result.to_string(), 3600).await;
+    st.app
+        .redis_set(
+            &format!("mavlink:missiondl:result:{drone_id}"),
+            &result.to_string(),
+            3600,
+        )
+        .await;
     let status = serde_json::json!({
         "state": state, "request_id": ad.request_id,
         "received": result["received"], "total": ad.dl.expected(),
         "message": message, "updated_at": chrono::Utc::now(),
     });
-    st.app.redis_set(&format!("mavlink:missiondl:status:{drone_id}"), &status.to_string(), 600).await;
+    st.app
+        .redis_set(
+            &format!("mavlink:missiondl:status:{drone_id}"),
+            &status.to_string(),
+            600,
+        )
+        .await;
 }
 
 // ---------------------------------------------------------- auto-provisioning (zero-config Pixhawk connect)
@@ -878,7 +1318,11 @@ fn auto_hardware_json(id: &VehicleIdentity) -> serde_json::Value {
 /// the vehicle never reports one, by announced sysid), else create a new
 /// PX4 drone in the hinted (or first) organization with capabilities derived
 /// from the discovered payload components. Returns (drone_id, org_id, matched).
-async fn resolve_or_create_drone(st: &TelState, org_hint: Option<&str>, id: &VehicleIdentity) -> Option<(uuid::Uuid, uuid::Uuid, bool)> {
+async fn resolve_or_create_drone(
+    st: &TelState,
+    org_hint: Option<&str>,
+    id: &VehicleIdentity,
+) -> Option<(uuid::Uuid, uuid::Uuid, bool)> {
     let org_id: Option<uuid::Uuid> = match org_hint {
         Some(h) if !h.is_empty() => sqlx::query_scalar(
             "SELECT id FROM organizations WHERE slug=$1 OR name ILIKE $1 ORDER BY created_at LIMIT 1",
@@ -893,7 +1337,9 @@ async fn resolve_or_create_drone(st: &TelState, org_hint: Option<&str>, id: &Veh
     };
 
     // 1) Match an existing drone by FMU uid, falling back to announced sysid.
-    let existing: Option<(uuid::Uuid, serde_json::Value, serde_json::Value)> = if let Some(uid) = id.uid {
+    let existing: Option<(uuid::Uuid, serde_json::Value, serde_json::Value)> = if let Some(uid) =
+        id.uid
+    {
         sqlx::query_as(
             "SELECT id, hardware, capabilities FROM drones WHERE organization_id=$1 AND archived_at IS NULL \
              AND (hardware->'pixhawk'->>'autopilot_uid'=$2 OR hardware->>'autopilot_uid'=$2) \
@@ -917,7 +1363,10 @@ async fn resolve_or_create_drone(st: &TelState, org_hint: Option<&str>, id: &Veh
         }
         if let Some(ap) = hw2["pixhawk"]["autopilot"].as_object_mut() {
             if id.uid.is_some() {
-                ap.insert("autopilot_uid".into(), serde_json::json!(id.uid.unwrap().to_string()));
+                ap.insert(
+                    "autopilot_uid".into(),
+                    serde_json::json!(id.uid.unwrap().to_string()),
+                );
             }
             if id.board_version.is_some() {
                 ap.insert("board_version".into(), serde_json::json!(id.board_version));
@@ -941,7 +1390,9 @@ async fn resolve_or_create_drone(st: &TelState, org_hint: Option<&str>, id: &Veh
         if let Some(devs) = hw2["pixhawk"]["payload_bus"]["devices"].as_array_mut() {
             for cid in &id.component_ids {
                 if let Some(kind) = payload_kind_for_compid(*cid) {
-                    if !devs.iter().any(|d| d.get("component_id").and_then(|v| v.as_u64()) == Some(*cid as u64)) {
+                    if !devs.iter().any(|d| {
+                        d.get("component_id").and_then(|v| v.as_u64()) == Some(*cid as u64)
+                    }) {
                         devs.push(auto_device_json(kind, *cid));
                     }
                     match kind {
@@ -960,30 +1411,50 @@ async fn resolve_or_create_drone(st: &TelState, org_hint: Option<&str>, id: &Veh
         sqlx::query("INSERT INTO drone_capabilities (drone_id,capabilities) VALUES ($1,$2) \
                      ON CONFLICT (drone_id) DO UPDATE SET capabilities=EXCLUDED.capabilities, updated_at=now()")
             .bind(did).bind(&caps2).execute(&st.app.pool).await.ok();
-        let _ = st.tx.send(serde_json::json!({
-            "type": "pixhawk.vehicle_connected", "drone_id": did, "organization_id": org_id,
-            "matched": true, "sysid": id.sysid, "uid": id.uid,
-        }).to_string());
+        let _ = st.tx.send(
+            serde_json::json!({
+                "type": "pixhawk.vehicle_connected", "drone_id": did, "organization_id": org_id,
+                "matched": true, "sysid": id.sysid, "uid": id.uid,
+            })
+            .to_string(),
+        );
         return Some((did, org_id, true));
     }
 
     // 2) Create the drone automatically from the discovered identity.
     let hardware = auto_hardware_json(id);
-    let integration = if id.autopilot == mavlink::AUTOPILOT_ARDUPILOT { "ARDUPILOT" } else { "PX4" };
+    let integration = if id.autopilot == mavlink::AUTOPILOT_ARDUPILOT {
+        "ARDUPILOT"
+    } else {
+        "PX4"
+    };
     let caps = pixhawk::default_capabilities(integration, &hardware);
     let serial = match id.uid {
         Some(u) => format!("PX4-UID-{u:016X}"),
-        None => format!("PX4-SYSID-{}-{}", id.sysid, &uuid::Uuid::new_v4().simple().to_string()[..8]),
+        None => format!(
+            "PX4-SYSID-{}-{}",
+            id.sysid,
+            &uuid::Uuid::new_v4().simple().to_string()[..8]
+        ),
     };
     let code_tail = match id.uid {
         Some(u) => format!("{:06X}", u & 0xFFFFFF),
         None => uuid::Uuid::new_v4().simple().to_string()[..6].to_uppercase(),
     };
     let drone_code = format!("PX4-{}-{code_tail}", id.sysid);
-    let board_label = id.board_version.map(|v| format!("board v{v}")).unwrap_or_else(|| "FMU".into());
+    let board_label = id
+        .board_version
+        .map(|v| format!("board v{v}"))
+        .unwrap_or_else(|| "FMU".into());
     let name = format!("Pixhawk {board_label} (sysid {})", id.sysid);
-    let model = id.board_version.map(|v| format!("FMU board v{v}")).unwrap_or_else(|| "PX4 FMU".into());
-    let firmware = id.flight_sw_version.map(|v| format!("0x{v:08X}")).unwrap_or_default();
+    let model = id
+        .board_version
+        .map(|v| format!("FMU board v{v}"))
+        .unwrap_or_else(|| "PX4 FMU".into());
+    let firmware = id
+        .flight_sw_version
+        .map(|v| format!("0x{v:08X}"))
+        .unwrap_or_default();
     let new_id: Option<uuid::Uuid> = sqlx::query_scalar(
         "INSERT INTO drones (organization_id,drone_code,serial_number,name,manufacturer,model,category,firmware_version,hardware_version,integration_type,hardware,capabilities,status) \
          VALUES ($1,$2,$3,$4,$5,$6,'multi-rotor',$7,'',$8,$9,$10,'ONLINE') RETURNING id",
@@ -998,22 +1469,46 @@ async fn resolve_or_create_drone(st: &TelState, org_hint: Option<&str>, id: &Veh
         return None;
     };
     sqlx::query("INSERT INTO drone_capabilities (drone_id,capabilities) VALUES ($1,$2)")
-        .bind(did).bind(&caps).execute(&st.app.pool).await.ok();
+        .bind(did)
+        .bind(&caps)
+        .execute(&st.app.pool)
+        .await
+        .ok();
     sqlx::query("INSERT INTO drone_status_history (drone_id,status,detail) VALUES ($1,'ONLINE','auto-registered via Pixhawk bridge')")
         .bind(did).execute(&st.app.pool).await.ok();
-    audit(&st.app.pool, None, "drone.auto_register", "drone", Some(did),
-        serde_json::json!({"sysid": id.sysid, "uid": id.uid, "board_version": id.board_version})).await;
-    let _ = st.tx.send(serde_json::json!({
-        "type": "pixhawk.vehicle_connected", "drone_id": did, "organization_id": org_id,
-        "matched": false, "sysid": id.sysid, "uid": id.uid,
-    }).to_string());
+    audit(
+        &st.app.pool,
+        None,
+        "drone.auto_register",
+        "drone",
+        Some(did),
+        serde_json::json!({"sysid": id.sysid, "uid": id.uid, "board_version": id.board_version}),
+    )
+    .await;
+    let _ = st.tx.send(
+        serde_json::json!({
+            "type": "pixhawk.vehicle_connected", "drone_id": did, "organization_id": org_id,
+            "matched": false, "sysid": id.sysid, "uid": id.uid,
+        })
+        .to_string(),
+    );
     Some((did, org_id, false))
 }
 
 /// Bridge entry for an explicitly registered drone (`?drone_id=`).
 async fn mav_bridge(socket: WebSocket, st: TelState, drone_id: uuid::Uuid) {
-    let Ok((org, _, _)) = drone_org(&st.app.pool, drone_id).await else { return };
-    mav_bridge_run(socket, st, drone_id, org, mavlink::MavState::default(), mavlink::Parser::new()).await;
+    let Ok((org, _, _)) = drone_org(&st.app.pool, drone_id).await else {
+        return;
+    };
+    mav_bridge_run(
+        socket,
+        st,
+        drone_id,
+        org,
+        mavlink::MavState::default(),
+        mavlink::Parser::new(),
+    )
+    .await;
 }
 
 /// Zero-config entry: identify the vehicle from its own frames (HEARTBEAT +
@@ -1026,7 +1521,9 @@ async fn mav_bridge_auto(mut socket: WebSocket, st: TelState, org_hint: Option<S
     let started = std::time::Instant::now();
     let mut last_req = std::time::Instant::now() - Duration::from_secs(3);
     loop {
-        if state.autopilot_uid.is_some() || (state.sysid != 0 && started.elapsed() >= Duration::from_secs(12)) {
+        if state.autopilot_uid.is_some()
+            || (state.sysid != 0 && started.elapsed() >= Duration::from_secs(12))
+        {
             break;
         }
         if started.elapsed() > Duration::from_secs(30) {
@@ -1039,14 +1536,33 @@ async fn mav_bridge_auto(mut socket: WebSocket, st: TelState, org_hint: Option<S
                 for frame in parser.push(&bytes) {
                     state.apply(&frame);
                 }
-                if state.sysid != 0 && state.autopilot_uid.is_none() && last_req.elapsed() >= Duration::from_secs(3) {
+                if state.sysid != 0
+                    && state.autopilot_uid.is_none()
+                    && last_req.elapsed() >= Duration::from_secs(3)
+                {
                     last_req = std::time::Instant::now();
                     let f = mavlink::command_long_frame(
-                        state.sysid, 1, tx_seq, mavlink::MAV_CMD_REQUEST_MESSAGE,
-                        [mavlink::MSG_AUTOPILOT_VERSION as f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0,
+                        state.sysid,
+                        1,
+                        tx_seq,
+                        mavlink::MAV_CMD_REQUEST_MESSAGE,
+                        [
+                            mavlink::MSG_AUTOPILOT_VERSION as f32,
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0,
+                            0.0,
+                        ],
+                        0,
                     );
                     tx_seq = tx_seq.wrapping_add(1);
-                    if socket.send(Message::Binary(f.encode().into())).await.is_err() {
+                    if socket
+                        .send(Message::Binary(f.encode().into()))
+                        .await
+                        .is_err()
+                    {
                         return;
                     }
                 }
@@ -1061,8 +1577,13 @@ async fn mav_bridge_auto(mut socket: WebSocket, st: TelState, org_hint: Option<S
         return;
     }
     let identity = identity_from_state(&state);
-    let Some((drone_id, org, matched)) = resolve_or_create_drone(&st, org_hint.as_deref(), &identity).await else {
-        tracing::error!("auto-bridge: could not bind vehicle (sysid {})", identity.sysid);
+    let Some((drone_id, org, matched)) =
+        resolve_or_create_drone(&st, org_hint.as_deref(), &identity).await
+    else {
+        tracing::error!(
+            "auto-bridge: could not bind vehicle (sysid {})",
+            identity.sysid
+        );
         return;
     };
     tracing::info!(%drone_id, %org, matched, sysid = identity.sysid, uid = ?identity.uid, "Pixhawk vehicle auto-bound");
@@ -1073,7 +1594,14 @@ async fn mav_bridge_auto(mut socket: WebSocket, st: TelState, org_hint: Option<S
 /// binary MAVLink frames in → validated → persisted telemetry (source MAVLINK);
 /// queued COMMAND_LONG frames out (from the mission service via Redis);
 /// queued mission-upload jobs out (MISSION_COUNT / MISSION_ITEM_INT exchange).
-async fn mav_bridge_run(mut socket: WebSocket, st: TelState, drone_id: uuid::Uuid, org: uuid::Uuid, mut state: mavlink::MavState, mut parser: mavlink::Parser) {
+async fn mav_bridge_run(
+    mut socket: WebSocket,
+    st: TelState,
+    drone_id: uuid::Uuid,
+    org: uuid::Uuid,
+    mut state: mavlink::MavState,
+    mut parser: mavlink::Parser,
+) {
     let online_key = format!("mavlink:{drone_id}:online");
     let tx_key = format!("mavlink:tx:{drone_id}");
     let mission_key = format!("mavlink:mission:{drone_id}");
@@ -1402,41 +1930,77 @@ async fn mav_bridge_run(mut socket: WebSocket, st: TelState, drone_id: uuid::Uui
         }
     }
     if let Some(ap) = active_param.take() {
-        finish_param(&st, drone_id, ap, "ABORTED", "MAVLink bridge disconnected before the parameter exchange finished".into()).await;
+        finish_param(
+            &st,
+            drone_id,
+            ap,
+            "ABORTED",
+            "MAVLink bridge disconnected before the parameter exchange finished".into(),
+        )
+        .await;
     }
     if let Some(ad) = active_download.take() {
-        finish_download(&st, drone_id, ad, "ABORTED", "MAVLink bridge disconnected before the mission download finished".into()).await;
+        finish_download(
+            &st,
+            drone_id,
+            ad,
+            "ABORTED",
+            "MAVLink bridge disconnected before the mission download finished".into(),
+        )
+        .await;
     }
     if let Some(conn) = redis_conn.as_mut() {
         let _: Result<i64, _> = redis::cmd("DEL").arg(&online_key).query_async(conn).await;
     }
 }
 
-async fn ws_mavlink(State(st): State<TelState>, ws: WebSocketUpgrade, Query(q): Query<HashMap<String, String>>) -> Result<axum::response::Response, ApiError> {
-    let drone_id: uuid::Uuid = q.get("drone_id").and_then(|v| v.parse().ok())
+async fn ws_mavlink(
+    State(st): State<TelState>,
+    ws: WebSocketUpgrade,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<axum::response::Response, ApiError> {
+    let drone_id: uuid::Uuid = q
+        .get("drone_id")
+        .and_then(|v| v.parse().ok())
         .ok_or_else(|| ApiError::Validation("drone_id query parameter required".into()))?;
     // Device/bridge auth via the shared ingest key, or an operator JWT.
-    let key_ok = q.get("key").map(|k| k == &st.app.cfg.ingest_key).unwrap_or(false);
+    let key_ok = q
+        .get("key")
+        .map(|k| k == &st.app.cfg.ingest_key)
+        .unwrap_or(false);
     if !key_ok {
         let token = q.get("token").cloned().unwrap_or_default();
         let claims = decode_token(&st.app.cfg, &token)?;
-        if claims.typ != "access" { return Err(ApiError::Unauthorized); }
+        if claims.typ != "access" {
+            return Err(ApiError::Unauthorized);
+        }
     }
     let (_org, integration, _status) = drone_org(&st.app.pool, drone_id).await?;
     if !matches!(integration.as_str(), "MAVLINK" | "PX4" | "ARDUPILOT") {
-        return Err(ApiError::Validation(format!("drone integration type {integration} does not speak MAVLink")));
+        return Err(ApiError::Validation(format!(
+            "drone integration type {integration} does not speak MAVLink"
+        )));
     }
     Ok(ws.on_upgrade(move |socket| mav_bridge(socket, st, drone_id)))
 }
 
 /// Zero-config variant: no drone_id — the server identifies the vehicle from
 /// its frames and marks/creates the drone record automatically.
-async fn ws_mavlink_auto(State(st): State<TelState>, ws: WebSocketUpgrade, Query(q): Query<HashMap<String, String>>) -> Result<axum::response::Response, ApiError> {
-    let key_ok = q.get("key").map(|k| k == &st.app.cfg.ingest_key).unwrap_or(false);
+async fn ws_mavlink_auto(
+    State(st): State<TelState>,
+    ws: WebSocketUpgrade,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<axum::response::Response, ApiError> {
+    let key_ok = q
+        .get("key")
+        .map(|k| k == &st.app.cfg.ingest_key)
+        .unwrap_or(false);
     if !key_ok {
         let token = q.get("token").cloned().unwrap_or_default();
         let claims = decode_token(&st.app.cfg, &token)?;
-        if claims.typ != "access" { return Err(ApiError::Unauthorized); }
+        if claims.typ != "access" {
+            return Err(ApiError::Unauthorized);
+        }
     }
     let org_hint = q.get("org_code").or_else(|| q.get("org")).cloned();
     Ok(ws.on_upgrade(move |socket| mav_bridge_auto(socket, st, org_hint)))
@@ -1460,10 +2024,19 @@ struct AutoRegisterReq {
 /// HTTP twin of the auto WebSocket: a bridge that already knows the vehicle
 /// identity can register/bind it up front and then connect with the returned
 /// drone_id. Ingest-key or operator-JWT authenticated.
-async fn mavlink_auto_register(State(st): State<TelState>, headers: axum::http::HeaderMap, Json(b): Json<AutoRegisterReq>) -> ApiResult<axum::response::Response> {
+async fn mavlink_auto_register(
+    State(st): State<TelState>,
+    headers: axum::http::HeaderMap,
+    Json(b): Json<AutoRegisterReq>,
+) -> ApiResult<axum::response::Response> {
     let authed = headers.get("authorization").is_some()
-        || headers.get("x-ingest-key").map(|v| v.to_str().unwrap_or("") == st.app.cfg.ingest_key).unwrap_or(false);
-    if !authed { return Err(ApiError::Unauthorized); }
+        || headers
+            .get("x-ingest-key")
+            .map(|v| v.to_str().unwrap_or("") == st.app.cfg.ingest_key)
+            .unwrap_or(false);
+    if !authed {
+        return Err(ApiError::Unauthorized);
+    }
     if b.sysid == 0 {
         return Err(ApiError::Validation("sysid is required (1..=255)".into()));
     }
@@ -1479,8 +2052,12 @@ async fn mavlink_auto_register(State(st): State<TelState>, headers: axum::http::
         component_ids: b.component_ids.unwrap_or_else(|| vec![1, b.sysid]),
         smart_battery: b.smart_battery.unwrap_or(false),
     };
-    let (drone_id, org_id, matched) = resolve_or_create_drone(&st, b.org_code.as_deref(), &identity).await
-        .ok_or_else(|| ApiError::Unavailable("could not bind vehicle (no organization configured?)".into()))?;
+    let (drone_id, org_id, matched) =
+        resolve_or_create_drone(&st, b.org_code.as_deref(), &identity)
+            .await
+            .ok_or_else(|| {
+                ApiError::Unavailable("could not bind vehicle (no organization configured?)".into())
+            })?;
     Ok(ok(serde_json::json!({
         "drone_id": drone_id,
         "organization_id": org_id,
@@ -1494,18 +2071,35 @@ async fn mavlink_auto_register(State(st): State<TelState>, headers: axum::http::
 /// Connection state of the MAVLink bridge for one vehicle, plus the
 /// endpoints an external bridge (mavlink-router, companion computer, …)
 /// connects to.
-async fn mavlink_status(State(st): State<TelState>, _user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn mavlink_status(
+    State(st): State<TelState>,
+    _user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     let (_org, integration, _status) = drone_org(&st.app.pool, id).await?;
     let mavlink_capable = matches!(integration.as_str(), "MAVLINK" | "PX4" | "ARDUPILOT");
-    let bridge_online = mavlink_capable && st.app.redis_exists(&format!("mavlink:{id}:online")).await;
+    let bridge_online =
+        mavlink_capable && st.app.redis_exists(&format!("mavlink:{id}:online")).await;
     let pixhawk_row: Option<(serde_json::Value, serde_json::Value)> = sqlx::query_as(
         "SELECT hardware, capabilities FROM drones WHERE id=$1 AND archived_at IS NULL",
-    ).bind(id).fetch_optional(&st.app.pool).await.ok().flatten();
+    )
+    .bind(id)
+    .fetch_optional(&st.app.pool)
+    .await
+    .ok()
+    .flatten();
     let pixhawk = pixhawk_row.map(|(hw, caps)| pixhawk::profile_summary(&integration, &hw, &caps));
-    let components: serde_json::Value = st.app.redis_get(&format!("mavlink:{id}:components")).await
+    let components: serde_json::Value = st
+        .app
+        .redis_get(&format!("mavlink:{id}:components"))
+        .await
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_else(|| serde_json::json!([]));
-    let sysid: Option<u8> = st.app.redis_get(&format!("mavlink:{id}:sysid")).await.and_then(|v| v.parse().ok());
+    let sysid: Option<u8> = st
+        .app
+        .redis_get(&format!("mavlink:{id}:sysid"))
+        .await
+        .and_then(|v| v.parse().ok());
     Ok(ok(serde_json::json!({
         "integration_type": integration,
         "mavlink_capable": mavlink_capable,
@@ -1531,46 +2125,76 @@ struct ParamJobReq {
 async fn require_mavlink_bridge(st: &TelState, id: uuid::Uuid) -> ApiResult<String> {
     let (_, integration, _) = drone_org(&st.app.pool, id).await?;
     if !matches!(integration.as_str(), "MAVLINK" | "PX4" | "ARDUPILOT") {
-        return Err(ApiError::Validation(format!("drone integration type {integration} does not speak MAVLink")));
+        return Err(ApiError::Validation(format!(
+            "drone integration type {integration} does not speak MAVLink"
+        )));
     }
     if !st.app.redis_exists(&format!("mavlink:{id}:online")).await {
-        return Err(ApiError::Unavailable("no MAVLink bridge connected for this drone".into()));
+        return Err(ApiError::Unavailable(
+            "no MAVLink bridge connected for this drone".into(),
+        ));
     }
     Ok(integration)
 }
 
 /// Queue a PX4 parameter exchange (list-all or set-one) over the bridge.
 /// Progress and values land in Redis; read them back with GET on this path.
-async fn mavlink_params_post(State(st): State<TelState>, user: AuthUser, Path(id): Path<uuid::Uuid>, Json(b): Json<ParamJobReq>) -> ApiResult<axum::response::Response> {
+async fn mavlink_params_post(
+    State(st): State<TelState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+    Json(b): Json<ParamJobReq>,
+) -> ApiResult<axum::response::Response> {
     user.require_roles(&["organization_admin", "fleet_manager", "operator"])?;
     require_mavlink_bridge(&st, id).await?;
     let action = b.action.unwrap_or_else(|| "list".into()).to_lowercase();
     if !["list", "set"].contains(&action.as_str()) {
-        return Err(ApiError::Validation("action must be \"list\" or \"set\"".into()));
+        return Err(ApiError::Validation(
+            "action must be \"list\" or \"set\"".into(),
+        ));
     }
     let mut job = serde_json::json!({"request_id": uuid::Uuid::new_v4(), "action": action});
     if action == "set" {
-        let name = b.name.ok_or_else(|| ApiError::Validation("name is required for action=set".into()))?;
+        let name = b
+            .name
+            .ok_or_else(|| ApiError::Validation("name is required for action=set".into()))?;
         if name.is_empty() || name.len() > 16 {
-            return Err(ApiError::Validation("parameter name must be 1..=16 characters".into()));
+            return Err(ApiError::Validation(
+                "parameter name must be 1..=16 characters".into(),
+            ));
         }
-        let value = b.value.ok_or_else(|| ApiError::Validation("value is required for action=set".into()))?;
+        let value = b
+            .value
+            .ok_or_else(|| ApiError::Validation("value is required for action=set".into()))?;
         if value.as_f64().is_none() {
             return Err(ApiError::Validation("value must be a number".into()));
         }
         let param_type = b.param_type.unwrap_or_else(|| {
-            if value.as_f64().map(|v| v.fract() != 0.0).unwrap_or(false) { mavlink::PARAM_TYPE_REAL32 } else { mavlink::PARAM_TYPE_INT32 }
+            if value.as_f64().map(|v| v.fract() != 0.0).unwrap_or(false) {
+                mavlink::PARAM_TYPE_REAL32
+            } else {
+                mavlink::PARAM_TYPE_INT32
+            }
         });
         if ![1u8, 2, 3, 4, 5, 6, 9].contains(&param_type) {
-            return Err(ApiError::Validation("param_type must be one of 1,2,3,4,5,6,9".into()));
+            return Err(ApiError::Validation(
+                "param_type must be one of 1,2,3,4,5,6,9".into(),
+            ));
         }
-        let bits = param_set_bits(&value, param_type).ok_or_else(|| ApiError::Validation("value cannot be encoded for param_type".into()))?;
+        let bits = param_set_bits(&value, param_type)
+            .ok_or_else(|| ApiError::Validation("value cannot be encoded for param_type".into()))?;
         job["name"] = serde_json::json!(name);
         job["value_bits"] = serde_json::json!(bits);
         job["param_type"] = serde_json::json!(param_type);
     }
-    if !st.app.redis_lpush(&format!("mavlink:param:{id}"), job.to_string().as_bytes()).await {
-        return Err(ApiError::Unavailable("MAVLink bridge queue unavailable (Redis)".into()));
+    if !st
+        .app
+        .redis_lpush(&format!("mavlink:param:{id}"), job.to_string().as_bytes())
+        .await
+    {
+        return Err(ApiError::Unavailable(
+            "MAVLink bridge queue unavailable (Redis)".into(),
+        ));
     }
     let mut status = serde_json::json!({
         "state": "QUEUED", "request_id": job["request_id"], "action": action,
@@ -1581,64 +2205,139 @@ async fn mavlink_params_post(State(st): State<TelState>, user: AuthUser, Path(id
     if action == "set" {
         status["name"] = job["name"].clone();
     }
-    st.app.redis_set(&format!("mavlink:param:status:{id}"), &status.to_string(), 600).await;
-    audit(&st.app.pool, Some(&user), "mavlink.params.request", "drone", Some(id), job.clone()).await;
+    st.app
+        .redis_set(
+            &format!("mavlink:param:status:{id}"),
+            &status.to_string(),
+            600,
+        )
+        .await;
+    audit(
+        &st.app.pool,
+        Some(&user),
+        "mavlink.params.request",
+        "drone",
+        Some(id),
+        job.clone(),
+    )
+    .await;
     Ok(ok(status))
 }
 
 /// Latest parameter exchange status + collected parameter document.
-async fn mavlink_params_get(State(st): State<TelState>, _user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn mavlink_params_get(
+    State(st): State<TelState>,
+    _user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     drone_org(&st.app.pool, id).await?;
     let status: serde_json::Value = st.app.redis_get(&format!("mavlink:param:status:{id}")).await
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_else(|| serde_json::json!({"state": "NONE", "message": "no parameter exchange requested yet"}));
-    let params: serde_json::Value = st.app.redis_get(&format!("mavlink:params:{id}")).await
+    let params: serde_json::Value = st
+        .app
+        .redis_get(&format!("mavlink:params:{id}"))
+        .await
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_else(|| serde_json::json!({"available": false, "params": {}}));
-    Ok(ok(serde_json::json!({"drone_id": id, "status": status, "params": params})))
+    Ok(ok(
+        serde_json::json!({"drone_id": id, "status": status, "params": params}),
+    ))
 }
 
 /// Queue a mission download from the vehicle (MISSION_REQUEST_LIST exchange).
-async fn mission_download_post(State(st): State<TelState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn mission_download_post(
+    State(st): State<TelState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     user.require_roles(&["organization_admin", "fleet_manager", "operator"])?;
     require_mavlink_bridge(&st, id).await?;
     let request_id = uuid::Uuid::new_v4();
     let job = serde_json::json!({"request_id": request_id});
-    if !st.app.redis_lpush(&format!("mavlink:missiondl:{id}"), job.to_string().as_bytes()).await {
-        return Err(ApiError::Unavailable("MAVLink bridge queue unavailable (Redis)".into()));
+    if !st
+        .app
+        .redis_lpush(
+            &format!("mavlink:missiondl:{id}"),
+            job.to_string().as_bytes(),
+        )
+        .await
+    {
+        return Err(ApiError::Unavailable(
+            "MAVLink bridge queue unavailable (Redis)".into(),
+        ));
     }
     let status = serde_json::json!({
         "state": "QUEUED", "request_id": request_id, "received": 0, "total": null,
         "message": "queued for the MAVLink bridge",
         "updated_at": chrono::Utc::now(),
     });
-    st.app.redis_set(&format!("mavlink:missiondl:status:{id}"), &status.to_string(), 600).await;
-    audit(&st.app.pool, Some(&user), "mavlink.mission.download", "drone", Some(id), serde_json::json!({"request_id": request_id})).await;
+    st.app
+        .redis_set(
+            &format!("mavlink:missiondl:status:{id}"),
+            &status.to_string(),
+            600,
+        )
+        .await;
+    audit(
+        &st.app.pool,
+        Some(&user),
+        "mavlink.mission.download",
+        "drone",
+        Some(id),
+        serde_json::json!({"request_id": request_id}),
+    )
+    .await;
     Ok(ok(status))
 }
 
 /// Latest mission-download status + downloaded vehicle mission items.
-async fn mission_download_get(State(st): State<TelState>, _user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn mission_download_get(
+    State(st): State<TelState>,
+    _user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     drone_org(&st.app.pool, id).await?;
-    let status: serde_json::Value = st.app.redis_get(&format!("mavlink:missiondl:status:{id}")).await
+    let status: serde_json::Value = st
+        .app
+        .redis_get(&format!("mavlink:missiondl:status:{id}"))
+        .await
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!({"state": "NONE", "message": "no mission download requested yet"}));
-    let result: serde_json::Value = st.app.redis_get(&format!("mavlink:missiondl:result:{id}")).await
+        .unwrap_or_else(
+            || serde_json::json!({"state": "NONE", "message": "no mission download requested yet"}),
+        );
+    let result: serde_json::Value = st
+        .app
+        .redis_get(&format!("mavlink:missiondl:result:{id}"))
+        .await
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_else(|| serde_json::json!({"available": false, "items": []}));
-    Ok(ok(serde_json::json!({"drone_id": id, "status": status, "result": result})))
+    Ok(ok(
+        serde_json::json!({"drone_id": id, "status": status, "result": result}),
+    ))
 }
 
 /// One-shot MAVLink ingest for bridges that POST frames instead of holding
 /// a WebSocket open (e.g. mavlink-router HTTP output).
-async fn mavlink_ingest(State(st): State<TelState>, Path(id): Path<uuid::Uuid>,
-                        headers: axum::http::HeaderMap, body: axum::body::Bytes) -> ApiResult<axum::response::Response> {
+async fn mavlink_ingest(
+    State(st): State<TelState>,
+    Path(id): Path<uuid::Uuid>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> ApiResult<axum::response::Response> {
     let authed = headers.get("authorization").is_some()
-        || headers.get("x-ingest-key").map(|v| v.to_str().unwrap_or("") == st.app.cfg.ingest_key).unwrap_or(false);
-    if !authed { return Err(ApiError::Unauthorized); }
+        || headers
+            .get("x-ingest-key")
+            .map(|v| v.to_str().unwrap_or("") == st.app.cfg.ingest_key)
+            .unwrap_or(false);
+    if !authed {
+        return Err(ApiError::Unauthorized);
+    }
     let (org, integration, _status) = drone_org(&st.app.pool, id).await?;
     if !matches!(integration.as_str(), "MAVLINK" | "PX4" | "ARDUPILOT") {
-        return Err(ApiError::Validation(format!("drone integration type {integration} does not speak MAVLink")));
+        return Err(ApiError::Validation(format!(
+            "drone integration type {integration} does not speak MAVLink"
+        )));
     }
     let mut parser = mavlink::Parser::new();
     let frames = parser.push(&body);
@@ -1647,7 +2346,10 @@ async fn mavlink_ingest(State(st): State<TelState>, Path(id): Path<uuid::Uuid>,
     let mut acks = 0;
     for f in &frames {
         match state.apply(f) {
-            Some(mavlink::MavEvent::CommandAck(ack)) => { handle_mav_ack(&st, id, &ack).await; acks += 1; }
+            Some(mavlink::MavEvent::CommandAck(ack)) => {
+                handle_mav_ack(&st, id, &ack).await;
+                acks += 1;
+            }
             Some(_) => applied += 1,
             None => {}
         }
@@ -1659,7 +2361,9 @@ async fn mavlink_ingest(State(st): State<TelState>, Path(id): Path<uuid::Uuid>,
     } else {
         false
     };
-    Ok(ok(serde_json::json!({"frames": frames.len(), "applied": applied, "acks": acks, "accepted": accepted})))
+    Ok(ok(
+        serde_json::json!({"frames": frames.len(), "applied": applied, "acks": acks, "accepted": accepted}),
+    ))
 }
 
 // ---------------------------------------------------------- simulator worker
@@ -1679,35 +2383,84 @@ async fn simulator_worker(st: TelState) {
             // Synthetic battery curve (self-contained; not derived from DB state,
             // so manual ingest tests cannot permanently poison the simulator).
             let sim_battery = 86.0 - ((tick + idx as u64 * 37) % 180) as f64 * 0.12;
-            let (lat, lng, alt, speed, heading, armed, mode, battery, drain): (f64, f64, f64, f64, f64, bool, &str, f64, f64) = if flying {
+            let (lat, lng, alt, speed, heading, armed, mode, battery, drain): (
+                f64,
+                f64,
+                f64,
+                f64,
+                f64,
+                bool,
+                &str,
+                f64,
+                f64,
+            ) = if flying {
                 let r = 0.004 + idx as f64 * 0.0015;
-                (*hlat + r * (t * 0.12).sin(), *hlng + r * (t * 0.12).cos() * 1.4,
-                 55.0 + (t * 0.3).sin() * 8.0, 8.5, (t * 6.9 + 90.0) % 360.0, true, "MISSION",
-                 sim_battery, 0.15_f64)
+                (
+                    *hlat + r * (t * 0.12).sin(),
+                    *hlng + r * (t * 0.12).cos() * 1.4,
+                    55.0 + (t * 0.3).sin() * 8.0,
+                    8.5,
+                    (t * 6.9 + 90.0) % 360.0,
+                    true,
+                    "MISSION",
+                    sim_battery,
+                    0.15_f64,
+                )
             } else {
-                (*hlat, *hlng, 0.0_f64, 0.0_f64, 45.0_f64, false, "STANDBY", 97.0 - ((tick % 50) as f64) * 0.04, -0.02_f64)
+                (
+                    *hlat,
+                    *hlng,
+                    0.0_f64,
+                    0.0_f64,
+                    45.0_f64,
+                    false,
+                    "STANDBY",
+                    97.0 - ((tick % 50) as f64) * 0.04,
+                    -0.02_f64,
+                )
             };
             let _ = drain;
             let sample = TelemetryIn {
                 sequence: Some(seq),
                 event_time: Some(chrono::Utc::now()),
-                lat: Some(lat), lng: Some(lng), altitude: Some(alt), relative_altitude: Some(alt),
-                ground_speed: Some(speed), vertical_speed: Some((t * 0.3).cos() * 0.4),
-                heading: Some(heading), pitch: Some(1.2), roll: Some(-0.8), yaw: Some(heading),
-                flight_mode: Some(mode.into()), armed: Some(armed),
-                flight_duration_secs: Some((tick * 2) as f64), mission_progress: Some(((tick % 50) as f64) / 50.0),
-                gps_fix: Some(3), satellites: Some(14), gps_accuracy: Some(0.8),
+                lat: Some(lat),
+                lng: Some(lng),
+                altitude: Some(alt),
+                relative_altitude: Some(alt),
+                ground_speed: Some(speed),
+                vertical_speed: Some((t * 0.3).cos() * 0.4),
+                heading: Some(heading),
+                pitch: Some(1.2),
+                roll: Some(-0.8),
+                yaw: Some(heading),
+                flight_mode: Some(mode.into()),
+                armed: Some(armed),
+                flight_duration_secs: Some((tick * 2) as f64),
+                mission_progress: Some(((tick % 50) as f64) / 50.0),
+                gps_fix: Some(3),
+                satellites: Some(14),
+                gps_accuracy: Some(0.8),
                 battery_pct: Some(battery.clamp(0.0, 100.0)),
                 battery_voltage: Some(22.2 * (battery.clamp(0.0, 100.0) / 100.0) + 3.0),
                 battery_current: Some(if flying { 18.5 } else { 0.3 }),
-                battery_temp: Some(31.0 + (t % 7.0)), battery_remaining_secs: Some(if flying { battery * 18.0 } else { 0.0 }),
+                battery_temp: Some(31.0 + (t % 7.0)),
+                battery_remaining_secs: Some(if flying { battery * 18.0 } else { 0.0 }),
                 battery_health: Some(94.0),
                 signal_strength: Some(78.0 + ((tick + idx as u64) % 15) as f64),
-                latency_ms: Some(42.0), link_quality: Some(0.92), packet_loss: Some(0.4),
-                raw: Some(serde_json::json!({"simulator": true, "note": "synthetic data - SIMULATION source"})),
-                imu: None, compass_status: None, barometer: None,
-                sensor_health: None, motor_status: None, fc_warnings: None,
-                camera_status: None, payload: None,
+                latency_ms: Some(42.0),
+                link_quality: Some(0.92),
+                packet_loss: Some(0.4),
+                raw: Some(
+                    serde_json::json!({"simulator": true, "note": "synthetic data - SIMULATION source"}),
+                ),
+                imu: None,
+                compass_status: None,
+                barometer: None,
+                sensor_health: None,
+                motor_status: None,
+                fc_warnings: None,
+                camera_status: None,
+                payload: None,
                 source: Some("SIMULATION".into()),
             };
             let _ = persist(&st, *id, *org, &sample, "SIMULATION").await;
@@ -1717,7 +2470,11 @@ async fn simulator_worker(st: TelState) {
             "SELECT id FROM drones WHERE archived_at IS NULL AND integration_type<>'SIMULATION' AND status IN ('ONLINE','IN_FLIGHT') AND (last_seen_at IS NULL OR last_seen_at < now()-interval '30 seconds')",
         ).fetch_all(&st.app.pool).await.unwrap_or_default();
         for id in stale {
-            sqlx::query("UPDATE drones SET status='OFFLINE' WHERE id=$1").bind(id).execute(&st.app.pool).await.ok();
+            sqlx::query("UPDATE drones SET status='OFFLINE' WHERE id=$1")
+                .bind(id)
+                .execute(&st.app.pool)
+                .await
+                .ok();
         }
     }
 }
@@ -1732,12 +2489,21 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(simulator_worker(state.clone()));
 
     let app = Router::new()
-        .route("/health", get(|State(s): State<TelState>| async move { health(&s.app.pool).await }))
+        .route(
+            "/health",
+            get(|State(s): State<TelState>| async move { health(&s.app.pool).await }),
+        )
         .route("/drones/{id}/telemetry", post(ingest))
         .route("/drones/{id}/mavlink", post(mavlink_ingest))
         .route("/drones/{id}/mavlink/status", get(mavlink_status))
-        .route("/drones/{id}/mavlink/params", post(mavlink_params_post).get(mavlink_params_get))
-        .route("/drones/{id}/mavlink/mission-download", post(mission_download_post).get(mission_download_get))
+        .route(
+            "/drones/{id}/mavlink/params",
+            post(mavlink_params_post).get(mavlink_params_get),
+        )
+        .route(
+            "/drones/{id}/mavlink/mission-download",
+            post(mission_download_post).get(mission_download_get),
+        )
         .route("/drones/mavlink/auto-register", post(mavlink_auto_register))
         .route("/drones/{id}/telemetry/latest", get(latest))
         .route("/drones/{id}/telemetry/history", get(history))
@@ -1746,13 +2512,17 @@ async fn main() -> anyhow::Result<()> {
         .route("/tracking/fleet", get(fleet_tracking))
         .route("/tracking/drones/{id}", get(one_tracking))
         .route("/tracking/drones/{id}/history", get(positions))
+        .route("/ws/ticket", post(ws_ticket))
         .route("/ws/fleet", get(ws_fleet))
         .route("/ws/mavlink", get(ws_mavlink))
         .route("/ws/mavlink/auto", get(ws_mavlink_auto))
         .with_state(state.clone());
     let port = state.app.cfg.port;
     let listener = tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?;
-    tracing::info!(port, "telemetry-service listening (simulator worker active)");
+    tracing::info!(
+        port,
+        "telemetry-service listening (simulator worker active)"
+    );
     axum::serve(listener, app).await?;
     Ok(())
 }
@@ -1770,7 +2540,8 @@ mod tests {
                 {"seq": 0, "lat": 51.51, "lng": -0.11, "alt": 60.0, "command": 16, "frame": 6},
                 {"seq": 1, "lat": 51.52, "lng": -0.10, "alt": 70.0, "command": 16, "frame": 6},
             ],
-        }).to_string()
+        })
+        .to_string()
     }
 
     #[test]
@@ -1778,7 +2549,11 @@ mod tests {
         let job = upload_job();
 
         // PX4: waypoints start at sequence 0, target is the heartbeat sysid.
-        let mut state = mavlink::MavState { sysid: 3, autopilot: mavlink::AUTOPILOT_PX4, ..Default::default() };
+        let mut state = mavlink::MavState {
+            sysid: 3,
+            autopilot: mavlink::AUTOPILOT_PX4,
+            ..Default::default()
+        };
         let (up, mid, uid) = mission_upload_from_job(&job, &state).unwrap();
         assert_eq!(mid, "00000000-0000-0000-0000-000000000001");
         assert_eq!(uid, "u1");
@@ -1801,8 +2576,15 @@ mod tests {
     fn mission_upload_job_rejects_bad_payloads() {
         let state = mavlink::MavState::default();
         assert!(mission_upload_from_job("not json", &state).is_none());
-        assert!(mission_upload_from_job(&serde_json::json!({"items": []}).to_string(), &state).is_none());
-        assert!(mission_upload_from_job(&serde_json::json!({"mission_id": "x", "items": [{"lat": 1.0}]}).to_string(), &state).is_none());
+        assert!(
+            mission_upload_from_job(&serde_json::json!({"items": []}).to_string(), &state)
+                .is_none()
+        );
+        assert!(mission_upload_from_job(
+            &serde_json::json!({"mission_id": "x", "items": [{"lat": 1.0}]}).to_string(),
+            &state
+        )
+        .is_none());
     }
 
     #[test]
@@ -1881,18 +2663,33 @@ mod tests {
         let pv = mavlink::ParamValue {
             param_id: "MPC_XY_CRUISE_MS".into(),
             value_bits: (12.5f32).to_bits(),
-            param_count: 900, param_index: 3, param_type: mavlink::PARAM_TYPE_REAL32,
+            param_count: 900,
+            param_index: 3,
+            param_type: mavlink::PARAM_TYPE_REAL32,
         };
         let j = param_value_json(&pv);
         assert_eq!(j["value"], 12.5);
         assert_eq!(j["index"], 3);
 
-        let iv = mavlink::ParamValue { value_bits: (-7i32) as u32, param_type: mavlink::PARAM_TYPE_INT32, ..pv.clone() };
+        let iv = mavlink::ParamValue {
+            value_bits: (-7i32) as u32,
+            param_type: mavlink::PARAM_TYPE_INT32,
+            ..pv.clone()
+        };
         assert_eq!(param_value_json(&iv)["value"], -7);
 
-        assert_eq!(param_set_bits(&serde_json::json!(1.5), mavlink::PARAM_TYPE_REAL32), Some(1.5f32.to_bits()));
-        assert_eq!(param_set_bits(&serde_json::json!(-3), mavlink::PARAM_TYPE_INT32), Some((-3i32) as u32));
-        assert_eq!(param_set_bits(&serde_json::json!("x"), mavlink::PARAM_TYPE_INT32), None);
+        assert_eq!(
+            param_set_bits(&serde_json::json!(1.5), mavlink::PARAM_TYPE_REAL32),
+            Some(1.5f32.to_bits())
+        );
+        assert_eq!(
+            param_set_bits(&serde_json::json!(-3), mavlink::PARAM_TYPE_INT32),
+            Some((-3i32) as u32)
+        );
+        assert_eq!(
+            param_set_bits(&serde_json::json!("x"), mavlink::PARAM_TYPE_INT32),
+            None
+        );
         assert_eq!(param_set_bits(&serde_json::json!(1), 42), None);
     }
 
@@ -1908,9 +2705,34 @@ mod tests {
             battery_id: Some(1),
             ..Default::default()
         };
-        s.components.insert((1, 1), mavlink::ComponentInfo { sysid: 1, compid: 1, mav_type: 2, autopilot: 12, ..Default::default() });
-        s.components.insert((1, 100), mavlink::ComponentInfo { sysid: 1, compid: 100, mav_type: 25, ..Default::default() });
-        s.components.insert((1, 154), mavlink::ComponentInfo { sysid: 1, compid: 154, mav_type: 30, ..Default::default() });
+        s.components.insert(
+            (1, 1),
+            mavlink::ComponentInfo {
+                sysid: 1,
+                compid: 1,
+                mav_type: 2,
+                autopilot: 12,
+                ..Default::default()
+            },
+        );
+        s.components.insert(
+            (1, 100),
+            mavlink::ComponentInfo {
+                sysid: 1,
+                compid: 100,
+                mav_type: 25,
+                ..Default::default()
+            },
+        );
+        s.components.insert(
+            (1, 154),
+            mavlink::ComponentInfo {
+                sysid: 1,
+                compid: 154,
+                mav_type: 30,
+                ..Default::default()
+            },
+        );
 
         let id = identity_from_state(&s);
         assert_eq!(id.uid, Some(0x1234_5678_9ABC_DEF0));
@@ -1922,7 +2744,10 @@ mod tests {
         assert_eq!(payload_kind_for_compid(1), None);
 
         let hw = auto_hardware_json(&id);
-        assert_eq!(hw["pixhawk"]["autopilot"]["autopilot_uid"], serde_json::json!(id.uid.unwrap().to_string()));
+        assert_eq!(
+            hw["pixhawk"]["autopilot"]["autopilot_uid"],
+            serde_json::json!(id.uid.unwrap().to_string())
+        );
         let devices = hw["pixhawk"]["payload_bus"]["devices"].as_array().unwrap();
         assert_eq!(devices.len(), 2);
         let caps = pixhawk::default_capabilities("PX4", &hw);
@@ -1947,7 +2772,12 @@ mod tests {
         assert_eq!(hw["ardupilot"]["autopilot_uid"], "42");
         assert_eq!(hw["ardupilot"]["auto_sysid"], 1);
         // PX4 identity carries no ardupilot section.
-        let px = mavlink::MavState { autopilot: mavlink::AUTOPILOT_PX4, ..Default::default() };
-        assert!(auto_hardware_json(&identity_from_state(&px)).get("ardupilot").is_none());
+        let px = mavlink::MavState {
+            autopilot: mavlink::AUTOPILOT_PX4,
+            ..Default::default()
+        };
+        assert!(auto_hardware_json(&identity_from_state(&px))
+            .get("ardupilot")
+            .is_none());
     }
 }

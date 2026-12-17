@@ -14,7 +14,13 @@ use serde::Deserialize;
 use std::collections::HashMap;
 
 #[derive(Debug, Deserialize)]
-struct WaypointIn { lat: f64, lng: f64, altitude_m: Option<f64>, speed_ms: Option<f64>, action: Option<String> }
+struct WaypointIn {
+    lat: f64,
+    lng: f64,
+    altitude_m: Option<f64>,
+    speed_ms: Option<f64>,
+    action: Option<String>,
+}
 
 #[derive(Debug, Deserialize)]
 struct MissionReq {
@@ -22,8 +28,10 @@ struct MissionReq {
     description: Option<String>,
     drone_id: Option<uuid::Uuid>,
     operator_id: Option<uuid::Uuid>,
-    launch_lat: Option<f64>, launch_lng: Option<f64>,
-    landing_lat: Option<f64>, landing_lng: Option<f64>,
+    launch_lat: Option<f64>,
+    launch_lng: Option<f64>,
+    landing_lat: Option<f64>,
+    landing_lng: Option<f64>,
     objectives: Option<serde_json::Value>,
     camera_actions: Option<serde_json::Value>,
     waypoints: Option<Vec<WaypointIn>>,
@@ -34,31 +42,127 @@ fn haversine(a: (f64, f64), b: (f64, f64)) -> f64 {
     let r = 6371000.0;
     let dlat = (b.0 - a.0).to_radians();
     let dlng = (b.1 - a.1).to_radians();
-    let h = (dlat / 2.0).sin().powi(2) + a.0.to_radians().cos() * b.0.to_radians().cos() * (dlng / 2.0).sin().powi(2);
+    let h = (dlat / 2.0).sin().powi(2)
+        + a.0.to_radians().cos() * b.0.to_radians().cos() * (dlng / 2.0).sin().powi(2);
     2.0 * r * h.sqrt().asin()
 }
 
-async fn mission_row(s: &AppState, user: &AuthUser, id: uuid::Uuid) -> ApiResult<serde_json::Value> {
-    let mut v: serde_json::Value = sqlx::query_scalar("SELECT row_to_json(m) FROM (SELECT * FROM missions WHERE id=$1 AND organization_id=$2) m")
-        .bind(id).bind(user.org_id).fetch_optional(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?
-        .ok_or(ApiError::NotFound)?;
+async fn mission_row(
+    s: &AppState,
+    user: &AuthUser,
+    id: uuid::Uuid,
+) -> ApiResult<serde_json::Value> {
+    let mut v: serde_json::Value = sqlx::query_scalar(
+        "SELECT row_to_json(m) FROM (SELECT * FROM missions WHERE id=$1 AND organization_id=$2) m",
+    )
+    .bind(id)
+    .bind(user.org_id)
+    .fetch_optional(&s.pool)
+    .await
+    .map_err(|e| ApiError::Internal(e.to_string()))?
+    .ok_or(ApiError::NotFound)?;
     let wps: Vec<serde_json::Value> = sqlx::query_scalar("SELECT row_to_json(w) FROM (SELECT * FROM mission_waypoints WHERE mission_id=$1 ORDER BY seq) w")
         .bind(id).fetch_all(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     v["waypoints"] = serde_json::Value::Array(wps);
     Ok(v)
 }
 
+/// Drone/operator references must belong to the caller's organization.
+async fn ensure_mission_refs(
+    s: &AppState,
+    org: uuid::Uuid,
+    drone: Option<uuid::Uuid>,
+    operator: Option<uuid::Uuid>,
+) -> ApiResult<()> {
+    if let Some(d) = drone {
+        let found: Option<uuid::Uuid> = sqlx::query_scalar(
+            "SELECT id FROM drones WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL",
+        )
+        .bind(d)
+        .bind(org)
+        .fetch_optional(&s.pool)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+        if found.is_none() {
+            return Err(ApiError::Validation(
+                "drone does not belong to this organization".into(),
+            ));
+        }
+    }
+    if let Some(o) = operator {
+        let found: Option<uuid::Uuid> =
+            sqlx::query_scalar("SELECT id FROM users WHERE id=$1 AND organization_id=$2")
+                .bind(o)
+                .bind(org)
+                .fetch_optional(&s.pool)
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?;
+        if found.is_none() {
+            return Err(ApiError::Validation(
+                "operator does not belong to this organization".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Ray-casting point-in-polygon. Accepts [[lat,lng],…] or [{"lat":…,"lng":…},…].
+fn point_in_polygon(lat: f64, lng: f64, polygon: &serde_json::Value) -> bool {
+    let pts: Vec<(f64, f64)> = polygon
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| {
+                    if let Some(a) = p.as_array() {
+                        Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))
+                    } else {
+                        Some((p.get("lat")?.as_f64()?, p.get("lng")?.as_f64()?))
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if pts.len() < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let (x, y) = (lng, lat);
+    let mut j = pts.len() - 1;
+    for i in 0..pts.len() {
+        let (xi, yi) = (pts[i].1, pts[i].0);
+        let (xj, yj) = (pts[j].1, pts[j].0);
+        if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
 async fn mission_event(s: &AppState, id: uuid::Uuid, ev: &str, detail: serde_json::Value) {
     let _ = sqlx::query("INSERT INTO mission_events (mission_id,event,detail) VALUES ($1,$2,$3)")
-        .bind(id).bind(ev).bind(detail).execute(&s.pool).await;
+        .bind(id)
+        .bind(ev)
+        .bind(detail)
+        .execute(&s.pool)
+        .await;
 }
 
 async fn set_status(s: &AppState, id: uuid::Uuid, status: &str) {
-    sqlx::query("UPDATE missions SET status=$1, updated_at=now() WHERE id=$2").bind(status).bind(id).execute(&s.pool).await.ok();
+    sqlx::query("UPDATE missions SET status=$1, updated_at=now() WHERE id=$2")
+        .bind(status)
+        .bind(id)
+        .execute(&s.pool)
+        .await
+        .ok();
     mission_event(s, id, status, serde_json::json!({})).await;
 }
 
-async fn list(State(s): State<AppState>, user: AuthUser, Query(p): Query<PageParams>) -> ApiResult<axum::response::Response> {
+async fn list(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Query(p): Query<PageParams>,
+) -> ApiResult<axum::response::Response> {
     let search = format!("%{}%", p.q.clone().unwrap_or_default());
     let status = p.status.clone().unwrap_or_default();
     let total: i64 = sqlx::query_scalar(
@@ -70,8 +174,17 @@ async fn list(State(s): State<AppState>, user: AuthUser, Query(p): Query<PagePar
     Ok(paged(rows, total, &p))
 }
 
-async fn write_waypoints(s: &AppState, mid: uuid::Uuid, wps: &[WaypointIn], launch: Option<(f64, f64)>) -> f64 {
-    sqlx::query("DELETE FROM mission_waypoints WHERE mission_id=$1").bind(mid).execute(&s.pool).await.ok();
+async fn write_waypoints(
+    s: &AppState,
+    mid: uuid::Uuid,
+    wps: &[WaypointIn],
+    launch: Option<(f64, f64)>,
+) -> f64 {
+    sqlx::query("DELETE FROM mission_waypoints WHERE mission_id=$1")
+        .bind(mid)
+        .execute(&s.pool)
+        .await
+        .ok();
     let mut dist = 0.0;
     let mut prev = launch;
     for (i, w) in wps.iter().enumerate() {
@@ -79,14 +192,26 @@ async fn write_waypoints(s: &AppState, mid: uuid::Uuid, wps: &[WaypointIn], laun
             .bind(mid).bind(i as i32 + 1).bind(w.lat).bind(w.lng)
             .bind(w.altitude_m.unwrap_or(50.0)).bind(w.speed_ms).bind(w.action.clone().unwrap_or_else(|| "waypoint".into()))
             .execute(&s.pool).await.ok();
-        if let Some(p) = prev { dist += haversine(p, (w.lat, w.lng)); }
+        if let Some(p) = prev {
+            dist += haversine(p, (w.lat, w.lng));
+        }
         prev = Some((w.lat, w.lng));
     }
     dist
 }
 
-async fn create(State(s): State<AppState>, user: AuthUser, Json(b): Json<MissionReq>) -> ApiResult<axum::response::Response> {
-    user.require_roles(&["organization_admin", "fleet_manager", "operator", "mission_planner"])?;
+async fn create(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Json(b): Json<MissionReq>,
+) -> ApiResult<axum::response::Response> {
+    user.require_roles(&[
+        "organization_admin",
+        "fleet_manager",
+        "operator",
+        "mission_planner",
+    ])?;
+    ensure_mission_refs(&s, user.org_id, b.drone_id, b.operator_id).await?;
     let name = b.name.ok_or(ApiError::Validation("name required".into()))?;
     let id: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO missions (organization_id,drone_id,operator_id,created_by,name,description,objectives,camera_actions,launch_lat,launch_lng,landing_lat,landing_lng,scheduled_at) \
@@ -98,23 +223,56 @@ async fn create(State(s): State<AppState>, user: AuthUser, Json(b): Json<Mission
      .fetch_one(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     let mut dist = 0.0;
     if let Some(wps) = &b.waypoints {
-        let launch = match (b.launch_lat, b.launch_lng) { (Some(a), Some(o)) => Some((a, o)), _ => wps.first().map(|w| (w.lat, w.lng)) };
+        let launch = match (b.launch_lat, b.launch_lng) {
+            (Some(a), Some(o)) => Some((a, o)),
+            _ => wps.first().map(|w| (w.lat, w.lng)),
+        };
         dist = write_waypoints(&s, id, wps, launch).await;
     }
-    sqlx::query("UPDATE missions SET estimated_distance_m=$1 WHERE id=$2").bind(dist).bind(id).execute(&s.pool).await.ok();
+    sqlx::query("UPDATE missions SET estimated_distance_m=$1 WHERE id=$2")
+        .bind(dist)
+        .bind(id)
+        .execute(&s.pool)
+        .await
+        .ok();
     mission_event(&s, id, "CREATED", serde_json::json!({})).await;
-    audit(&s.pool, Some(&user), "mission.create", "mission", Some(id), serde_json::json!({})).await;
+    audit(
+        &s.pool,
+        Some(&user),
+        "mission.create",
+        "mission",
+        Some(id),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(created(mission_row(&s, &user, id).await?))
 }
 
-async fn get_one(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn get_one(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     Ok(ok(mission_row(&s, &user, id).await?))
 }
 
-async fn patch(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>, Json(b): Json<MissionReq>) -> ApiResult<axum::response::Response> {
-    user.require_roles(&["organization_admin", "fleet_manager", "operator", "mission_planner"])?;
+async fn patch(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+    Json(b): Json<MissionReq>,
+) -> ApiResult<axum::response::Response> {
+    user.require_roles(&[
+        "organization_admin",
+        "fleet_manager",
+        "operator",
+        "mission_planner",
+    ])?;
     let cur = mission_row(&s, &user, id).await?;
-    if cur["status"] == "RUNNING" { return Err(ApiError::Conflict("cannot edit a running mission".into())); }
+    if cur["status"] == "RUNNING" {
+        return Err(ApiError::Conflict("cannot edit a running mission".into()));
+    }
+    ensure_mission_refs(&s, user.org_id, b.drone_id, b.operator_id).await?;
     sqlx::query(
         "UPDATE missions SET name=COALESCE($1,name), description=COALESCE($2,description), drone_id=COALESCE($3,drone_id), \
          operator_id=COALESCE($4,operator_id), launch_lat=COALESCE($5,launch_lat), launch_lng=COALESCE($6,launch_lng), \
@@ -125,52 +283,135 @@ async fn patch(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::U
      .bind(&b.objectives).bind(&b.camera_actions).bind(b.scheduled_at).bind(id)
      .execute(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     if let Some(wps) = &b.waypoints {
-        let launch = match (b.launch_lat, b.launch_lng) { (Some(a), Some(o)) => Some((a, o)), _ => wps.first().map(|w| (w.lat, w.lng)) };
+        let launch = match (b.launch_lat, b.launch_lng) {
+            (Some(a), Some(o)) => Some((a, o)),
+            _ => wps.first().map(|w| (w.lat, w.lng)),
+        };
         let dist = write_waypoints(&s, id, wps, launch).await;
-        sqlx::query("UPDATE missions SET estimated_distance_m=$1 WHERE id=$2").bind(dist).bind(id).execute(&s.pool).await.ok();
+        sqlx::query("UPDATE missions SET estimated_distance_m=$1 WHERE id=$2")
+            .bind(dist)
+            .bind(id)
+            .execute(&s.pool)
+            .await
+            .ok();
     }
     Ok(ok(mission_row(&s, &user, id).await?))
 }
 
-async fn duplicate(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn duplicate(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     let m = mission_row(&s, &user, id).await?;
     let wps: Vec<WaypointIn> = sqlx::query_as("SELECT lat,lng,altitude_m,speed_ms,action FROM mission_waypoints WHERE mission_id=$1 ORDER BY seq")
         .bind(id).fetch_all(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?
         .into_iter().map(|(lat, lng, alt, sp, act): (f64, f64, f64, Option<f64>, String)| WaypointIn { lat, lng, altitude_m: Some(alt), speed_ms: sp, action: Some(act) }).collect();
     let req = MissionReq {
-        name: Some(format!("{} (copy)", m["name"].as_str().unwrap_or("Mission"))),
+        name: Some(format!(
+            "{} (copy)",
+            m["name"].as_str().unwrap_or("Mission")
+        )),
         description: m["description"].as_str().map(|x| x.to_string()),
         drone_id: m["drone_id"].as_str().and_then(|x| x.parse().ok()),
         operator_id: m["operator_id"].as_str().and_then(|x| x.parse().ok()),
-        launch_lat: m["launch_lat"].as_f64(), launch_lng: m["launch_lng"].as_f64(),
-        landing_lat: m["landing_lat"].as_f64(), landing_lng: m["landing_lng"].as_f64(),
-        objectives: Some(m["objectives"].clone()), camera_actions: Some(m["camera_actions"].clone()),
-        waypoints: Some(wps), scheduled_at: None,
+        launch_lat: m["launch_lat"].as_f64(),
+        launch_lng: m["launch_lng"].as_f64(),
+        landing_lat: m["landing_lat"].as_f64(),
+        landing_lng: m["landing_lng"].as_f64(),
+        objectives: Some(m["objectives"].clone()),
+        camera_actions: Some(m["camera_actions"].clone()),
+        waypoints: Some(wps),
+        scheduled_at: None,
     };
     create(State(s), user, Json(req)).await
 }
 
-async fn validate(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn validate(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     let m = mission_row(&s, &user, id).await?;
     let mut errors: Vec<String> = vec![];
     let mut warnings: Vec<String> = vec![];
     let wps = m["waypoints"].as_array().cloned().unwrap_or_default();
-    if wps.is_empty() { errors.push("Mission has no waypoints".into()); }
-    if m["drone_id"].is_null() { errors.push("No drone assigned".into()); }
-    let fences: Vec<(f64, f64, f64, f64, f64)> = sqlx::query_as(
-        "SELECT center_lat,center_lng,radius_m,max_altitude_m,max_speed_ms FROM geofences WHERE organization_id=$1 AND is_active AND kind='circle'",
+    if wps.is_empty() {
+        errors.push("Mission has no waypoints".into());
+    }
+    if m["drone_id"].is_null() {
+        errors.push("No drone assigned".into());
+    }
+    // Geofences: circle + polygon, inclusion areas and keep-out/no-fly zones.
+    let fences: Vec<(String, Option<f64>, Option<f64>, Option<f64>, serde_json::Value, f64)> = sqlx::query_as(
+        "SELECT kind, center_lat, center_lng, radius_m, polygon, max_altitude_m FROM geofences WHERE organization_id=$1 AND is_active",
     ).bind(user.org_id).fetch_all(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+    let has_inclusion = fences.iter().any(|f| f.0 != "keep_out" && f.0 != "no_fly");
     for w in &wps {
         let lat = w["lat"].as_f64().unwrap_or(0.0);
         let lng = w["lng"].as_f64().unwrap_or(0.0);
         let alt = w["altitude_m"].as_f64().unwrap_or(50.0);
-        if alt > 120.0 { errors.push(format!("Waypoint altitude {alt:.0} m exceeds 120 m ceiling")); }
-        if !fences.is_empty() {
-            let inside = fences.iter().any(|f| haversine((lat, lng), (f.0, f.1)) <= f.2);
-            if !inside { errors.push("Waypoint outside active geofence area".into()); break; }
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
+            errors.push("Waypoint has invalid coordinates".into());
+            break;
+        }
+        let mut in_inclusion = false;
+        let mut ceiling = 120.0_f64;
+        for f in &fences {
+            let inside = match (f.0.as_str(), f.1, f.2, f.3) {
+                ("circle", Some(clat), Some(clng), Some(r)) => {
+                    haversine((lat, lng), (clat, clng)) <= r
+                }
+                _ => point_in_polygon(lat, lng, &f.4),
+            };
+            if !inside {
+                continue;
+            }
+            if f.0 == "keep_out" || f.0 == "no_fly" {
+                errors.push(format!(
+                    "Waypoint at {lat:.5}, {lng:.5} is inside a no-fly zone"
+                ));
+            } else {
+                in_inclusion = true;
+            }
+            ceiling = ceiling.min(f.5);
+        }
+        if has_inclusion && !in_inclusion {
+            errors.push(format!(
+                "Waypoint at {lat:.5}, {lng:.5} is outside the active geofence area"
+            ));
+            break;
+        }
+        if alt > ceiling {
+            errors.push(format!(
+                "Waypoint altitude {alt:.0} m exceeds the {ceiling:.0} m ceiling"
+            ));
+            break;
         }
     }
-    if let Some(did) = m["drone_id"].as_str().and_then(|x| x.parse::<uuid::Uuid>().ok()) {
+    if let Some(did) = m["drone_id"]
+        .as_str()
+        .and_then(|x| x.parse::<uuid::Uuid>().ok())
+    {
+        let drone: Option<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
+            "SELECT integration_type, last_seen_at FROM drones WHERE id=$1 AND organization_id=$2",
+        )
+        .bind(did)
+        .bind(user.org_id)
+        .fetch_optional(&s.pool)
+        .await
+        .ok()
+        .flatten();
+        if let Some((integration, last_seen)) = drone {
+            if integration != "SIMULATION" {
+                match last_seen {
+                    None => errors.push("No communication with the assigned drone".into()),
+                    Some(t) if (chrono::Utc::now() - t).num_seconds() > 120 => errors
+                        .push("Drone telemetry is stale (no contact for over 2 minutes)".into()),
+                    _ => {}
+                }
+            }
+        }
         let batt: Option<f64> = sqlx::query_scalar("SELECT battery_pct FROM telemetry_events WHERE drone_id=$1 ORDER BY event_time DESC LIMIT 1")
             .bind(did).fetch_optional(&s.pool).await.ok().flatten();
         match batt {
@@ -188,18 +429,45 @@ async fn validate(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid
     Ok(ok(serde_json::json!({"mission_id": id, "result": result})))
 }
 
-async fn submit(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
-    mission_row(&s, &user, id).await?;
+async fn submit(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
+    let m = mission_row(&s, &user, id).await?;
+    if m["validation_result"]["valid"].as_bool() != Some(true) {
+        return Err(ApiError::Conflict(
+            "mission must pass validation before submission".into(),
+        ));
+    }
     set_status(&s, id, "PENDING_APPROVAL").await;
-    Ok(ok(serde_json::json!({"id": id, "status": "PENDING_APPROVAL"})))
+    Ok(ok(
+        serde_json::json!({"id": id, "status": "PENDING_APPROVAL"}),
+    ))
 }
 
 #[derive(Debug, Deserialize)]
-struct ApproveReq { decision: Option<String>, comment: Option<String> }
-async fn approve(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>, Json(b): Json<ApproveReq>) -> ApiResult<axum::response::Response> {
+struct ApproveReq {
+    decision: Option<String>,
+    comment: Option<String>,
+}
+async fn approve(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+    Json(b): Json<ApproveReq>,
+) -> ApiResult<axum::response::Response> {
     user.require_roles(&["organization_admin", "fleet_manager"])?;
     mission_row(&s, &user, id).await?;
-    let decision = b.decision.unwrap_or_else(|| "APPROVED".into()).to_uppercase();
+    let decision = b
+        .decision
+        .unwrap_or_else(|| "APPROVED".into())
+        .to_uppercase();
+    if decision != "APPROVED" && decision != "REJECTED" {
+        return Err(ApiError::Validation(
+            "decision must be APPROVED or REJECTED".into(),
+        ));
+    }
     sqlx::query("INSERT INTO mission_approvals (mission_id,approver_id,decision,comment) VALUES ($1,$2,$3,$4)")
         .bind(id).bind(user.user_id).bind(&decision).bind(b.comment.unwrap_or_default()).execute(&s.pool).await.ok();
     if decision == "APPROVED" {
@@ -208,7 +476,15 @@ async fn approve(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid:
     } else {
         set_status(&s, id, "DRAFT").await;
     }
-    audit(&s.pool, Some(&user), "mission.approve", "mission", Some(id), serde_json::json!({"decision": decision})).await;
+    audit(
+        &s.pool,
+        Some(&user),
+        "mission.approve",
+        "mission",
+        Some(id),
+        serde_json::json!({"decision": decision}),
+    )
+    .await;
     Ok(ok(mission_row(&s, &user, id).await?))
 }
 
@@ -222,31 +498,85 @@ struct CommandReq {
 }
 
 async fn cmd_event(s: &AppState, cid: uuid::Uuid, status: &str, detail: &str) {
-    let _ = sqlx::query("UPDATE flight_commands SET status=$1, updated_at=now() WHERE id=$2").bind(status).bind(cid).execute(&s.pool).await;
-    let _ = sqlx::query("INSERT INTO flight_command_events (command_id,status,detail) VALUES ($1,$2,$3)").bind(cid).bind(status).bind(detail).execute(&s.pool).await;
+    let _ = sqlx::query("UPDATE flight_commands SET status=$1, updated_at=now() WHERE id=$2")
+        .bind(status)
+        .bind(cid)
+        .execute(&s.pool)
+        .await;
+    let _ = sqlx::query(
+        "INSERT INTO flight_command_events (command_id,status,detail) VALUES ($1,$2,$3)",
+    )
+    .bind(cid)
+    .bind(status)
+    .bind(detail)
+    .execute(&s.pool)
+    .await;
 }
 
 async fn run_sim_command(s: AppState, cid: uuid::Uuid, ctype: String) {
     for (status, delay) in [("SENT", 300), ("ACKNOWLEDGED", 600), ("EXECUTING", 600)] {
         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
         if status == "ACKNOWLEDGED" {
-            sqlx::query("UPDATE flight_commands SET acknowledged_at=now() WHERE id=$1").bind(cid).execute(&s.pool).await.ok();
+            sqlx::query("UPDATE flight_commands SET acknowledged_at=now() WHERE id=$1")
+                .bind(cid)
+                .execute(&s.pool)
+                .await
+                .ok();
         }
         cmd_event(&s, cid, status, "simulation adapter").await;
     }
     tokio::time::sleep(std::time::Duration::from_millis(900)).await;
-    sqlx::query("UPDATE flight_commands SET completed_at=now() WHERE id=$1").bind(cid).execute(&s.pool).await.ok();
-    cmd_event(&s, cid, "COMPLETED", &format!("{ctype} completed (simulation)")).await;
+    sqlx::query("UPDATE flight_commands SET completed_at=now() WHERE id=$1")
+        .bind(cid)
+        .execute(&s.pool)
+        .await
+        .ok();
+    cmd_event(
+        &s,
+        cid,
+        "COMPLETED",
+        &format!("{ctype} completed (simulation)"),
+    )
+    .await;
     // keep drone/mission state coherent for simulator drones
-    let row: Option<(uuid::Uuid, Option<uuid::Uuid>)> = sqlx::query_as("SELECT drone_id, mission_id FROM flight_commands WHERE id=$1")
-        .bind(cid).fetch_optional(&s.pool).await.ok().flatten();
+    let row: Option<(uuid::Uuid, Option<uuid::Uuid>)> =
+        sqlx::query_as("SELECT drone_id, mission_id FROM flight_commands WHERE id=$1")
+            .bind(cid)
+            .fetch_optional(&s.pool)
+            .await
+            .ok()
+            .flatten();
     if let Some((did, mid)) = row {
         match ctype.as_str() {
-            "TAKEOFF" => { sqlx::query("UPDATE drones SET status='IN_FLIGHT' WHERE id=$1").bind(did).execute(&s.pool).await.ok(); }
-            "LAND" | "RETURN_TO_HOME" => { sqlx::query("UPDATE drones SET status='ONLINE' WHERE id=$1").bind(did).execute(&s.pool).await.ok(); }
-            "MISSION_START" => { if let Some(m) = mid { set_status(&s, m, "RUNNING").await; } }
-            "MISSION_PAUSE" => { if let Some(m) = mid { set_status(&s, m, "PAUSED").await; } }
-            "MISSION_RESUME" => { if let Some(m) = mid { set_status(&s, m, "RUNNING").await; } }
+            "TAKEOFF" => {
+                sqlx::query("UPDATE drones SET status='IN_FLIGHT' WHERE id=$1")
+                    .bind(did)
+                    .execute(&s.pool)
+                    .await
+                    .ok();
+            }
+            "LAND" | "RETURN_TO_HOME" => {
+                sqlx::query("UPDATE drones SET status='ONLINE' WHERE id=$1")
+                    .bind(did)
+                    .execute(&s.pool)
+                    .await
+                    .ok();
+            }
+            "MISSION_START" => {
+                if let Some(m) = mid {
+                    set_status(&s, m, "RUNNING").await;
+                }
+            }
+            "MISSION_PAUSE" => {
+                if let Some(m) = mid {
+                    set_status(&s, m, "PAUSED").await;
+                }
+            }
+            "MISSION_RESUME" => {
+                if let Some(m) = mid {
+                    set_status(&s, m, "RUNNING").await;
+                }
+            }
             _ => {}
         }
     }
@@ -255,8 +585,14 @@ async fn run_sim_command(s: AppState, cid: uuid::Uuid, ctype: String) {
 /// Payload-bus capability key required by a command type, if any.
 fn capability_key_for(ctype: &str) -> Option<&'static str> {
     match ctype {
-        "CAMERA" | "CAMERA_START" | "CAMERA_STOP" | "CAMERA_TRIGGER" | "VIDEO_START" | "VIDEO_STOP"
-        | "REQUEST_CAMERA_INFO" | "REQUEST_VIDEO_INFO" => Some("camera_control"),
+        "CAMERA"
+        | "CAMERA_START"
+        | "CAMERA_STOP"
+        | "CAMERA_TRIGGER"
+        | "VIDEO_START"
+        | "VIDEO_STOP"
+        | "REQUEST_CAMERA_INFO"
+        | "REQUEST_VIDEO_INFO" => Some("camera_control"),
         "GIMBAL_POINT" | "GIMBAL_HOME" => Some("gimbal_control"),
         "ACTUATOR_SET" | "ACTUATOR_REPEAT" | "GRIPPER" => Some("actuator_control"),
         _ => None,
@@ -296,11 +632,16 @@ fn validate_command_payload(ctype: &str, payload: &serde_json::Value) -> Result<
         }
         "GRIPPER" => match num("action") {
             Some(a) if a == 1.0 || a == 2.0 => Ok(()),
-            Some(a) => Err(format!("gripper action={a} must be 1 (grab) or 2 (release)")),
+            Some(a) => Err(format!(
+                "gripper action={a} must be 1 (grab) or 2 (release)"
+            )),
             None => Ok(()),
         },
         "SET_MODE" => {
-            if num("custom_mode").is_none() && num("base_mode").is_none() && payload.get("mode").and_then(|v| v.as_str()).is_none() {
+            if num("custom_mode").is_none()
+                && num("base_mode").is_none()
+                && payload.get("mode").and_then(|v| v.as_str()).is_none()
+            {
                 return Err("SET_MODE requires one of: mode (name), custom_mode, base_mode".into());
             }
             Ok(())
@@ -314,16 +655,59 @@ fn validate_command_payload(ctype: &str, payload: &serde_json::Value) -> Result<
     }
 }
 
-async fn create_command(State(s): State<AppState>, user: AuthUser, Path(drone_id): Path<uuid::Uuid>, Json(b): Json<CommandReq>) -> ApiResult<axum::response::Response> {
+async fn create_command(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(drone_id): Path<uuid::Uuid>,
+    Json(b): Json<CommandReq>,
+) -> ApiResult<axum::response::Response> {
     user.require_roles(&["organization_admin", "fleet_manager", "operator"])?;
     let drone: Option<(String, String, serde_json::Value, serde_json::Value)> = sqlx::query_as("SELECT integration_type, status, capabilities, hardware FROM drones WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL")
         .bind(drone_id).bind(user.org_id).fetch_optional(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     let (integration, _dstatus, capabilities, hardware) = drone.ok_or(ApiError::NotFound)?;
+    if let Some(mid) = b.mission_id {
+        let found: Option<uuid::Uuid> =
+            sqlx::query_scalar("SELECT id FROM missions WHERE id=$1 AND organization_id=$2")
+                .bind(mid)
+                .bind(user.org_id)
+                .fetch_optional(&s.pool)
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?;
+        if found.is_none() {
+            return Err(ApiError::NotFound);
+        }
+    }
     let ctype = b.command_type.to_uppercase();
-    let allowed = ["ARM","DISARM","TAKEOFF","LAND","RETURN_TO_HOME","HOLD","MISSION_START","MISSION_PAUSE","MISSION_RESUME","GOTO","CAMERA",
-                   "CAMERA_START","CAMERA_STOP","CAMERA_TRIGGER","VIDEO_START","VIDEO_STOP","REQUEST_CAMERA_INFO","REQUEST_VIDEO_INFO","REQUEST_MESSAGE",
-                   "GIMBAL_POINT","GIMBAL_HOME","ACTUATOR_SET","ACTUATOR_REPEAT","GRIPPER","SET_MODE"];
-    if !allowed.contains(&ctype.as_str()) { return Err(ApiError::Validation(format!("unsupported command {ctype}"))); }
+    let allowed = [
+        "ARM",
+        "DISARM",
+        "TAKEOFF",
+        "LAND",
+        "RETURN_TO_HOME",
+        "HOLD",
+        "MISSION_START",
+        "MISSION_PAUSE",
+        "MISSION_RESUME",
+        "GOTO",
+        "CAMERA",
+        "CAMERA_START",
+        "CAMERA_STOP",
+        "CAMERA_TRIGGER",
+        "VIDEO_START",
+        "VIDEO_STOP",
+        "REQUEST_CAMERA_INFO",
+        "REQUEST_VIDEO_INFO",
+        "REQUEST_MESSAGE",
+        "GIMBAL_POINT",
+        "GIMBAL_HOME",
+        "ACTUATOR_SET",
+        "ACTUATOR_REPEAT",
+        "GRIPPER",
+        "SET_MODE",
+    ];
+    if !allowed.contains(&ctype.as_str()) {
+        return Err(ApiError::Validation(format!("unsupported command {ctype}")));
+    }
     let payload_json = b.payload.clone().unwrap_or_else(|| serde_json::json!({}));
     validate_command_payload(&ctype, &payload_json).map_err(ApiError::Validation)?;
     // Payload-bus commands require the matching declared capability on the
@@ -340,13 +724,27 @@ async fn create_command(State(s): State<AppState>, user: AuthUser, Path(drone_id
     } else {
         None
     };
-    let idem = b.idempotency_key.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let idem = b
+        .idempotency_key
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     // idempotency: return existing command for same key
-    let existing: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM flight_commands WHERE drone_id=$1 AND idempotency_key=$2")
-        .bind(drone_id).bind(&idem).fetch_optional(&s.pool).await.ok().flatten();
+    let existing: Option<uuid::Uuid> = sqlx::query_scalar(
+        "SELECT id FROM flight_commands WHERE drone_id=$1 AND idempotency_key=$2",
+    )
+    .bind(drone_id)
+    .bind(&idem)
+    .fetch_optional(&s.pool)
+    .await
+    .ok()
+    .flatten();
     if let Some(eid) = existing {
-        let row: serde_json::Value = sqlx::query_scalar("SELECT row_to_json(c) FROM (SELECT * FROM flight_commands WHERE id=$1) c")
-            .bind(eid).fetch_one(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+        let row: serde_json::Value = sqlx::query_scalar(
+            "SELECT row_to_json(c) FROM (SELECT * FROM flight_commands WHERE id=$1) c",
+        )
+        .bind(eid)
+        .fetch_one(&s.pool)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
         return Ok(ok(row));
     }
     let cid: uuid::Uuid = sqlx::query_scalar(
@@ -356,7 +754,15 @@ async fn create_command(State(s): State<AppState>, user: AuthUser, Path(drone_id
      .bind(payload_json.clone()).bind(user.user_id).bind(&idem)
      .fetch_one(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     cmd_event(&s, cid, "VALIDATED", "capability + ownership checks passed").await;
-    audit(&s.pool, Some(&user), "command.create", "flight_command", Some(cid), serde_json::json!({"type": ctype, "drone_id": drone_id})).await;
+    audit(
+        &s.pool,
+        Some(&user),
+        "command.create",
+        "flight_command",
+        Some(cid),
+        serde_json::json!({"type": ctype, "drone_id": drone_id}),
+    )
+    .await;
 
     if integration == "SIMULATION" {
         cmd_event(&s, cid, "APPROVED", "operator authorized").await;
@@ -368,10 +774,18 @@ async fn create_command(State(s): State<AppState>, user: AuthUser, Path(drone_id
         let bridge_online = s.redis_exists(&format!("mavlink:{drone_id}:online")).await;
         // Address the vehicle by the sysid its bridge announced (default 1);
         // payload devices may override the component (camera=100, gimbal=154…).
-        let target_sysid: u8 = s.redis_get(&format!("mavlink:{drone_id}:sysid")).await
-            .and_then(|v| v.parse().ok()).unwrap_or(1);
-        let target_compid: u8 = payload_json.get("component_id").or_else(|| payload_json.get("target_component"))
-            .and_then(|v| v.as_u64()).filter(|v| (1..=250).contains(v)).map(|v| v as u8).unwrap_or(1);
+        let target_sysid: u8 = s
+            .redis_get(&format!("mavlink:{drone_id}:sysid"))
+            .await
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1);
+        let target_compid: u8 = payload_json
+            .get("component_id")
+            .or_else(|| payload_json.get("target_component"))
+            .and_then(|v| v.as_u64())
+            .filter(|v| (1..=250).contains(v))
+            .map(|v| v as u8)
+            .unwrap_or(1);
         let mut reason: Option<String> = None;
         // ArduPilot SET_MODE uses its own mode numbering (see mavlink::ardupilot_set_mode_params).
         let resolved_cmd = if ctype == "SET_MODE" && integration == "ARDUPILOT" {
@@ -394,16 +808,27 @@ async fn create_command(State(s): State<AppState>, user: AuthUser, Path(drone_id
                 false
             }
             (_, true, None) => {
-                reason = Some(format!("command {ctype} cannot be expressed as a MAVLink command"));
+                reason = Some(format!(
+                    "command {ctype} cannot be expressed as a MAVLink command"
+                ));
                 false
             }
             (_, true, Some((mav_cmd, params))) => {
-                let frame = mavlink::command_long_frame(target_sysid, target_compid, 0, mav_cmd, params, 0);
-                if s.redis_lpush(&format!("mavlink:tx:{drone_id}"), &frame.encode()).await {
+                let frame =
+                    mavlink::command_long_frame(target_sysid, target_compid, 0, mav_cmd, params, 0);
+                if s.redis_lpush(&format!("mavlink:tx:{drone_id}"), &frame.encode())
+                    .await
+                {
                     sqlx::query("UPDATE flight_commands SET payload = payload || jsonb_build_object('mav_cmd', $2, 'target_system', $3, 'target_component', $4) WHERE id=$1")
                         .bind(cid).bind(mav_cmd as i32).bind(target_sysid as i32).bind(target_compid as i32).execute(&s.pool).await.ok();
                     cmd_event(&s, cid, "APPROVED", "operator authorized").await;
-                    cmd_event(&s, cid, "SENT", &format!("MAVLink COMMAND_LONG {mav_cmd} queued to vehicle bridge")).await;
+                    cmd_event(
+                        &s,
+                        cid,
+                        "SENT",
+                        &format!("MAVLink COMMAND_LONG {mav_cmd} queued to vehicle bridge"),
+                    )
+                    .await;
                     true
                 } else {
                     reason = Some("MAVLink bridge queue unavailable (Redis)".into());
@@ -413,7 +838,11 @@ async fn create_command(State(s): State<AppState>, user: AuthUser, Path(drone_id
         };
         if !delivered {
             let reason = reason.unwrap_or_else(|| "MAVLink delivery failed".into());
-            let _ = sqlx::query("UPDATE flight_commands SET error=$1 WHERE id=$2").bind(&reason).bind(cid).execute(&s.pool).await;
+            let _ = sqlx::query("UPDATE flight_commands SET error=$1 WHERE id=$2")
+                .bind(&reason)
+                .bind(cid)
+                .execute(&s.pool)
+                .await;
             cmd_event(&s, cid, "REJECTED", &reason).await;
         }
     } else {
@@ -423,12 +852,21 @@ async fn create_command(State(s): State<AppState>, user: AuthUser, Path(drone_id
             .bind(cid).execute(&s.pool).await;
         cmd_event(&s, cid, "REJECTED", "physical adapter not configured").await;
     }
-    let row: serde_json::Value = sqlx::query_scalar("SELECT row_to_json(c) FROM (SELECT * FROM flight_commands WHERE id=$1) c")
-        .bind(cid).fetch_one(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+    let row: serde_json::Value = sqlx::query_scalar(
+        "SELECT row_to_json(c) FROM (SELECT * FROM flight_commands WHERE id=$1) c",
+    )
+    .bind(cid)
+    .fetch_one(&s.pool)
+    .await
+    .map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(created(row))
 }
 
-async fn get_command(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn get_command(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     let mut v: serde_json::Value = sqlx::query_scalar("SELECT row_to_json(c) FROM (SELECT * FROM flight_commands WHERE id=$1 AND organization_id=$2) c")
         .bind(id).bind(user.org_id).fetch_optional(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?.ok_or(ApiError::NotFound)?;
     let evts: Vec<serde_json::Value> = sqlx::query_scalar("SELECT row_to_json(e) FROM (SELECT status,detail,created_at FROM flight_command_events WHERE command_id=$1 ORDER BY created_at) e")
@@ -437,48 +875,127 @@ async fn get_command(State(s): State<AppState>, user: AuthUser, Path(id): Path<u
     Ok(ok(v))
 }
 
-async fn list_commands(State(s): State<AppState>, user: AuthUser, Path(drone_id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn list_commands(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(drone_id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     let rows: Vec<serde_json::Value> = sqlx::query_scalar(
         "SELECT row_to_json(c) FROM (SELECT * FROM flight_commands WHERE drone_id=$1 AND organization_id=$2 ORDER BY created_at DESC LIMIT 100) c",
     ).bind(drone_id).bind(user.org_id).fetch_all(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(ok(rows))
 }
 
-async fn cancel_command(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn cancel_command(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     let _ = get_command(State(s.clone()), user.clone(), Path(id)).await?;
-    let cur: String = sqlx::query_scalar("SELECT status FROM flight_commands WHERE id=$1").bind(id).fetch_one(&s.pool).await.map_err(|_| ApiError::NotFound)?;
+    let cur: String = sqlx::query_scalar("SELECT status FROM flight_commands WHERE id=$1")
+        .bind(id)
+        .fetch_one(&s.pool)
+        .await
+        .map_err(|_| ApiError::NotFound)?;
     if ["COMPLETED", "FAILED", "REJECTED", "CANCELLED"].contains(&cur.as_str()) {
         return Err(ApiError::Conflict("command already finished".into()));
     }
+    if ["SENT", "ACKNOWLEDGED", "EXECUTING"].contains(&cur.as_str()) {
+        return Err(ApiError::Conflict(
+            "command was already delivered to the vehicle and cannot be recalled".into(),
+        ));
+    }
     cmd_event(&s, id, "CANCELLED", "cancelled by operator").await;
-    audit(&s.pool, Some(&user), "command.cancel", "flight_command", Some(id), serde_json::json!({})).await;
+    audit(
+        &s.pool,
+        Some(&user),
+        "command.cancel",
+        "flight_command",
+        Some(id),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(ok(serde_json::json!({"id": id, "status": "CANCELLED"})))
 }
 
-async fn mission_action(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>, action: &str) -> ApiResult<axum::response::Response> {
+async fn mission_action(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+    action: &str,
+) -> ApiResult<axum::response::Response> {
     let m = mission_row(&s, &user, id).await?;
     match action {
         "execute" => {
             user.require_roles(&["organization_admin", "fleet_manager", "operator"])?;
             if m["status"] != "APPROVED" && m["status"] != "READY" && m["status"] != "SCHEDULED" {
-                return Err(ApiError::Conflict(format!("mission status {} cannot be executed (requires APPROVED/READY/SCHEDULED)", m["status"])));
+                return Err(ApiError::Conflict(format!(
+                    "mission status {} cannot be executed (requires APPROVED/READY/SCHEDULED)",
+                    m["status"]
+                )));
             }
-            let drone_id: uuid::Uuid = m["drone_id"].as_str().and_then(|x| x.parse().ok()).ok_or(ApiError::Validation("mission has no drone assigned".into()))?;
-            let cmd = CommandReq { command_type: "MISSION_START".into(), payload: None, mission_id: Some(id), idempotency_key: None };
-            let resp = create_command(State(s.clone()), user.clone(), Path(drone_id), Json(cmd)).await?;
-            audit(&s.pool, Some(&user), "mission.execute", "mission", Some(id), serde_json::json!({})).await;
+            // Mandatory preflight gate: no execution without a passing validation.
+            if m["validation_result"]["valid"].as_bool() != Some(true) {
+                return Err(ApiError::Conflict(
+                    "mission must pass validation before execution".into(),
+                ));
+            }
+            let drone_id: uuid::Uuid = m["drone_id"]
+                .as_str()
+                .and_then(|x| x.parse().ok())
+                .ok_or(ApiError::Validation("mission has no drone assigned".into()))?;
+            let cmd = CommandReq {
+                command_type: "MISSION_START".into(),
+                payload: None,
+                mission_id: Some(id),
+                idempotency_key: None,
+            };
+            let resp =
+                create_command(State(s.clone()), user.clone(), Path(drone_id), Json(cmd)).await?;
+            audit(
+                &s.pool,
+                Some(&user),
+                "mission.execute",
+                "mission",
+                Some(id),
+                serde_json::json!({}),
+            )
+            .await;
             return Ok(resp);
         }
         "pause" => {
-            let drone_id: uuid::Uuid = m["drone_id"].as_str().and_then(|x| x.parse().ok()).ok_or(ApiError::Validation("no drone".into()))?;
-            let cmd = CommandReq { command_type: "MISSION_PAUSE".into(), payload: None, mission_id: Some(id), idempotency_key: None };
+            user.require_roles(&["organization_admin", "fleet_manager", "operator"])?;
+            let drone_id: uuid::Uuid = m["drone_id"]
+                .as_str()
+                .and_then(|x| x.parse().ok())
+                .ok_or(ApiError::Validation("no drone".into()))?;
+            let cmd = CommandReq {
+                command_type: "MISSION_PAUSE".into(),
+                payload: None,
+                mission_id: Some(id),
+                idempotency_key: None,
+            };
             return create_command(State(s.clone()), user.clone(), Path(drone_id), Json(cmd)).await;
         }
-        "complete" => { set_status(&s, id, "COMPLETED").await; }
-        "cancel" => { set_status(&s, id, "CANCELLED").await; }
+        "complete" => {
+            user.require_roles(&["organization_admin", "fleet_manager", "operator"])?;
+            set_status(&s, id, "COMPLETED").await;
+        }
+        "cancel" => {
+            user.require_roles(&["organization_admin", "fleet_manager", "operator"])?;
+            set_status(&s, id, "CANCELLED").await;
+        }
         _ => return Err(ApiError::Validation("unknown action".into())),
     }
-    audit(&s.pool, Some(&user), &format!("mission.{action}"), "mission", Some(id), serde_json::json!({})).await;
+    audit(
+        &s.pool,
+        Some(&user),
+        &format!("mission.{action}"),
+        "mission",
+        Some(id),
+        serde_json::json!({}),
+    )
+    .await;
     Ok(ok(mission_row(&s, &user, id).await?))
 }
 
@@ -486,14 +1003,22 @@ async fn mission_action(State(s): State<AppState>, user: AuthUser, Path(id): Pat
 /// Queue a MISSION_COUNT / MISSION_ITEM_INT upload for the mission's drone.
 /// The bridge in telemetry-service performs the exchange and mirrors progress
 /// into Redis; GET the same path to read it. Never reports success up front.
-async fn upload_mission(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn upload_mission(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     user.require_roles(&["organization_admin", "fleet_manager", "operator"])?;
     let m = mission_row(&s, &user, id).await?;
     let status = m["status"].as_str().unwrap_or("");
     if !["APPROVED", "READY", "SCHEDULED"].contains(&status) {
-        return Err(ApiError::Conflict(format!("mission status {status} cannot be uploaded (requires APPROVED/READY/SCHEDULED)")));
+        return Err(ApiError::Conflict(format!(
+            "mission status {status} cannot be uploaded (requires APPROVED/READY/SCHEDULED)"
+        )));
     }
-    let drone_id: uuid::Uuid = m["drone_id"].as_str().and_then(|x| x.parse().ok())
+    let drone_id: uuid::Uuid = m["drone_id"]
+        .as_str()
+        .and_then(|x| x.parse().ok())
         .ok_or(ApiError::Validation("mission has no drone assigned".into()))?;
     let drone: Option<(String, Option<f64>, Option<f64>)> = sqlx::query_as(
         "SELECT integration_type, COALESCE(home_lat,last_lat), COALESCE(home_lng,last_lng) FROM drones WHERE id=$1 AND organization_id=$2 AND archived_at IS NULL",
@@ -513,10 +1038,17 @@ async fn upload_mission(State(s): State<AppState>, user: AuthUser, Path(id): Pat
     }
     let mut items = Vec::with_capacity(wps.len());
     for (i, w) in wps.iter().enumerate() {
-        let lat = w["lat"].as_f64().ok_or_else(|| ApiError::Validation(format!("waypoint {} missing lat", i + 1)))?;
-        let lng = w["lng"].as_f64().ok_or_else(|| ApiError::Validation(format!("waypoint {} missing lng", i + 1)))?;
+        let lat = w["lat"]
+            .as_f64()
+            .ok_or_else(|| ApiError::Validation(format!("waypoint {} missing lat", i + 1)))?;
+        let lng = w["lng"]
+            .as_f64()
+            .ok_or_else(|| ApiError::Validation(format!("waypoint {} missing lng", i + 1)))?;
         if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
-            return Err(ApiError::Validation(format!("waypoint {} has invalid coordinates", i + 1)));
+            return Err(ApiError::Validation(format!(
+                "waypoint {} has invalid coordinates",
+                i + 1
+            )));
         }
         items.push(serde_json::json!({
             "seq": i,
@@ -542,8 +1074,16 @@ async fn upload_mission(State(s): State<AppState>, user: AuthUser, Path(id): Pat
         "home": home,
         "items": items,
     });
-    if !s.redis_lpush(&format!("mavlink:mission:{drone_id}"), job.to_string().as_bytes()).await {
-        return Err(ApiError::Unavailable("MAVLink bridge queue unavailable (Redis)".into()));
+    if !s
+        .redis_lpush(
+            &format!("mavlink:mission:{drone_id}"),
+            job.to_string().as_bytes(),
+        )
+        .await
+    {
+        return Err(ApiError::Unavailable(
+            "MAVLink bridge queue unavailable (Redis)".into(),
+        ));
     }
     let upload = serde_json::json!({
         "state": "QUEUED",
@@ -555,28 +1095,49 @@ async fn upload_mission(State(s): State<AppState>, user: AuthUser, Path(id): Pat
         "message": format!("queued for the MAVLink bridge ({integration}); the MISSION_COUNT exchange starts when the bridge picks it up"),
         "updated_at": chrono::Utc::now(),
     });
-    s.redis_set(&format!("mavlink:mission:status:{id}"), &upload.to_string(), 600).await;
+    s.redis_set(
+        &format!("mavlink:mission:status:{id}"),
+        &upload.to_string(),
+        600,
+    )
+    .await;
     mission_event(&s, id, "UPLOAD_QUEUED", upload.clone()).await;
-    audit(&s.pool, Some(&user), "mission.upload", "mission", Some(id),
-        serde_json::json!({"drone_id": drone_id, "upload_id": upload_id, "items": item_count})).await;
+    audit(
+        &s.pool,
+        Some(&user),
+        "mission.upload",
+        "mission",
+        Some(id),
+        serde_json::json!({"drone_id": drone_id, "upload_id": upload_id, "items": item_count}),
+    )
+    .await;
     Ok(ok(upload))
 }
 
 /// Live progress of the last mission upload (QUEUED/UPLOADING/ACCEPTED/
 /// REJECTED/TIMEOUT/ABORTED), as mirrored by the MAVLink bridge.
-async fn upload_status(State(s): State<AppState>, user: AuthUser, Path(id): Path<uuid::Uuid>) -> ApiResult<axum::response::Response> {
+async fn upload_status(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
     mission_row(&s, &user, id).await?;
     let raw = s.redis_get(&format!("mavlink:mission:status:{id}")).await;
     let status = raw
         .and_then(|v| serde_json::from_str::<serde_json::Value>(&v).ok())
-        .unwrap_or_else(|| serde_json::json!({
-            "state": "NONE", "mission_id": id,
-            "message": "no mission upload has been requested for this mission",
-        }));
+        .unwrap_or_else(|| {
+            serde_json::json!({
+                "state": "NONE", "mission_id": id,
+                "message": "no mission upload has been requested for this mission",
+            })
+        });
     Ok(ok(status))
 }
 
-async fn geofences(State(s): State<AppState>, user: AuthUser) -> ApiResult<axum::response::Response> {
+async fn geofences(
+    State(s): State<AppState>,
+    user: AuthUser,
+) -> ApiResult<axum::response::Response> {
     let rows: Vec<serde_json::Value> = sqlx::query_scalar("SELECT row_to_json(g) FROM (SELECT * FROM geofences WHERE organization_id=$1 ORDER BY name) g")
         .bind(user.org_id).fetch_all(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     Ok(ok(rows))
@@ -590,19 +1151,56 @@ async fn main() -> anyhow::Result<()> {
     let _q: HashMap<String, String> = HashMap::new();
 
     let app = Router::new()
-        .route("/health", get(|State(s): State<AppState>| async move { health(&s.pool).await }))
+        .route(
+            "/health",
+            get(|State(s): State<AppState>| async move { health(&s.pool).await }),
+        )
         .route("/missions", get(list).post(create))
         .route("/missions/{id}", get(get_one).patch(patch))
         .route("/missions/{id}/duplicate", post(duplicate))
         .route("/missions/{id}/validate", post(validate))
         .route("/missions/{id}/submit", post(submit))
         .route("/missions/{id}/approve", post(approve))
-        .route("/missions/{id}/execute", post(|s: State<AppState>, u: AuthUser, p: Path<uuid::Uuid>| async move { mission_action(s, u, p, "execute").await }))
-        .route("/missions/{id}/pause", post(|s: State<AppState>, u: AuthUser, p: Path<uuid::Uuid>| async move { mission_action(s, u, p, "pause").await }))
-        .route("/missions/{id}/cancel", post(|s: State<AppState>, u: AuthUser, p: Path<uuid::Uuid>| async move { mission_action(s, u, p, "cancel").await }))
-        .route("/missions/{id}/complete", post(|s: State<AppState>, u: AuthUser, p: Path<uuid::Uuid>| async move { mission_action(s, u, p, "complete").await }))
-        .route("/missions/{id}/upload", post(upload_mission).get(upload_status))
-        .route("/drones/{id}/commands", get(list_commands).post(create_command))
+        .route(
+            "/missions/{id}/execute",
+            post(
+                |s: State<AppState>, u: AuthUser, p: Path<uuid::Uuid>| async move {
+                    mission_action(s, u, p, "execute").await
+                },
+            ),
+        )
+        .route(
+            "/missions/{id}/pause",
+            post(
+                |s: State<AppState>, u: AuthUser, p: Path<uuid::Uuid>| async move {
+                    mission_action(s, u, p, "pause").await
+                },
+            ),
+        )
+        .route(
+            "/missions/{id}/cancel",
+            post(
+                |s: State<AppState>, u: AuthUser, p: Path<uuid::Uuid>| async move {
+                    mission_action(s, u, p, "cancel").await
+                },
+            ),
+        )
+        .route(
+            "/missions/{id}/complete",
+            post(
+                |s: State<AppState>, u: AuthUser, p: Path<uuid::Uuid>| async move {
+                    mission_action(s, u, p, "complete").await
+                },
+            ),
+        )
+        .route(
+            "/missions/{id}/upload",
+            post(upload_mission).get(upload_status),
+        )
+        .route(
+            "/drones/{id}/commands",
+            get(list_commands).post(create_command),
+        )
         .route("/commands/{id}", get(get_command))
         .route("/commands/{id}/cancel", post(cancel_command))
         .route("/geofences", get(geofences))
@@ -611,4 +1209,32 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(port = state.cfg.port, "mission-service listening");
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn point_in_polygon_accepts_both_shapes() {
+        let array_form = serde_json::json!([[0.0, 0.0], [0.0, 10.0], [10.0, 10.0], [10.0, 0.0]]);
+        assert!(point_in_polygon(5.0, 5.0, &array_form));
+        assert!(!point_in_polygon(15.0, 5.0, &array_form));
+        assert!(!point_in_polygon(5.0, 15.0, &array_form));
+        let object_form = serde_json::json!([
+            {"lat": 0.0, "lng": 0.0}, {"lat": 0.0, "lng": 10.0},
+            {"lat": 10.0, "lng": 10.0}, {"lat": 10.0, "lng": 0.0}
+        ]);
+        assert!(point_in_polygon(5.0, 5.0, &object_form));
+        assert!(!point_in_polygon(-1.0, 5.0, &object_form));
+        // Degenerate input never claims containment.
+        assert!(!point_in_polygon(0.0, 0.0, &serde_json::json!([])));
+    }
+
+    #[test]
+    fn haversine_known_distance() {
+        let one_degree_lat = haversine((0.0, 0.0), (1.0, 0.0));
+        assert!((one_degree_lat - 111_194.9).abs() < 1.0);
+        assert_eq!(haversine((10.0, 10.0), (10.0, 10.0)), 0.0);
+    }
 }

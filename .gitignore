@@ -6,3 +6,5 @@ node_modules/
 backup*.sql
 __pycache__/
 *.pyc
+*.tsbuildinfo
+docker-compose.override.yml

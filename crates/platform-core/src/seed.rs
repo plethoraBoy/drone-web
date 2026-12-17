@@ -12,8 +12,11 @@ pub async fn seed_demo(state: &AppState) {
     }
     let org: uuid::Uuid = DEMO_ORG.parse().unwrap();
     // Admin user
-    let exists: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE email='admin@skyline.local'")
-        .fetch_one(&state.pool).await.unwrap_or(0);
+    let exists: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE email='admin@skyline.local'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
     if exists == 0 {
         if let Ok(hash) = hash_password("Admin123!") {
             let _ = sqlx::query(
@@ -24,12 +27,17 @@ pub async fn seed_demo(state: &AppState) {
             .bind(hash)
             .execute(&state.pool)
             .await;
-            tracing::warn!("seeded demo admin admin@skyline.local / Admin123! (SEED_DEMO=true only)");
+            tracing::warn!(
+                "seeded demo admin admin@skyline.local / Admin123! (SEED_DEMO=true only)"
+            );
         }
     }
     // One operator user for assignments
-    let ops: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE email='operator@skyline.local'")
-        .fetch_one(&state.pool).await.unwrap_or(0);
+    let ops: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM users WHERE email='operator@skyline.local'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
     if ops == 0 {
         if let Ok(hash) = hash_password("Operator123!") {
             let _ = sqlx::query(
@@ -38,9 +46,14 @@ pub async fn seed_demo(state: &AppState) {
         }
     }
     crate::audit(
-        &state.pool, None, "seed.demo", "system", None,
+        &state.pool,
+        None,
+        "seed.demo",
+        "system",
+        None,
         serde_json::json!({"note": "demo seed applied"}),
-    ).await;
+    )
+    .await;
 }
 
 pub async fn seed_sim_drones(state: &AppState) {
@@ -48,18 +61,59 @@ pub async fn seed_sim_drones(state: &AppState) {
         return;
     }
     let org: uuid::Uuid = DEMO_ORG.parse().unwrap();
-    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM drones WHERE integration_type='SIMULATION'")
-        .fetch_one(&state.pool).await.unwrap_or(0);
-    if count > 0 { return; }
-    let team: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM teams WHERE organization_id=$1 LIMIT 1")
-        .bind(org).fetch_optional(&state.pool).await.ok().flatten();
-    let operator: Option<uuid::Uuid> = sqlx::query_scalar("SELECT id FROM users WHERE email='operator@skyline.local'")
-        .fetch_optional(&state.pool).await.ok().flatten();
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM drones WHERE integration_type='SIMULATION'")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
+    if count > 0 {
+        return;
+    }
+    let team: Option<uuid::Uuid> =
+        sqlx::query_scalar("SELECT id FROM teams WHERE organization_id=$1 LIMIT 1")
+            .bind(org)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+    let operator: Option<uuid::Uuid> =
+        sqlx::query_scalar("SELECT id FROM users WHERE email='operator@skyline.local'")
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
 
     let drones = [
-        ("DRN-SIM-001", "SIM-SN-001", "SkyHawk Survey 1", "DJI", "Matrice 350 RTK", 51.5074, -0.1278, true),
-        ("DRN-SIM-002", "SIM-SN-002", "SkyHawk Survey 2", "DJI", "Matrice 350 RTK", 51.5210, -0.1050, true),
-        ("DRN-SIM-003", "SIM-SN-003", "Inspecto X4 (Sim)", "Autel", "EVO Max 4T", 51.4930, -0.1450, false),
+        (
+            "DRN-SIM-001",
+            "SIM-SN-001",
+            "SkyHawk Survey 1",
+            "DJI",
+            "Matrice 350 RTK",
+            51.5074,
+            -0.1278,
+            true,
+        ),
+        (
+            "DRN-SIM-002",
+            "SIM-SN-002",
+            "SkyHawk Survey 2",
+            "DJI",
+            "Matrice 350 RTK",
+            51.5210,
+            -0.1050,
+            true,
+        ),
+        (
+            "DRN-SIM-003",
+            "SIM-SN-003",
+            "Inspecto X4 (Sim)",
+            "Autel",
+            "EVO Max 4T",
+            51.4930,
+            -0.1450,
+            false,
+        ),
     ];
     for (code, serial, name, mfr, model, lat, lng, flying) in drones {
         let caps = serde_json::json!({"telemetry":true,"position":true,"arm_disarm":true,"takeoff_land":true,"return_to_home":true,"mission_commands":true,"camera_control":true,"flight_logs":true});
