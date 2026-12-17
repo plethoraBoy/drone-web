@@ -3,13 +3,11 @@
 import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Image as ImageIcon, Upload, Trash2, Download, Search } from "lucide-react";
-import { api } from "@/lib/api";
-import { useAuthStore } from "@/stores/auth";
+import { api, API_BASE_URL } from "@/lib/api";
 import { Panel, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, fmtDate } from "@/components/ui";
 
 export default function MediaPage() {
   const qc = useQueryClient();
-  const token = useAuthStore((s) => s.accessToken);
   const fileRef = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState("");
   const [kind, setKind] = useState("");
@@ -33,9 +31,10 @@ export default function MediaPage() {
       let binary = "";
       buf.forEach((b) => { binary += String.fromCharCode(b); });
       const b64 = btoa(binary);
-      const res = (await fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8010/api/v1"}/media`, {
+      const res = (await fetch(`${API_BASE_URL}/media`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: file.name,
           mime_type: file.type || "application/octet-stream",

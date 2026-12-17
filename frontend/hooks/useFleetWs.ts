@@ -24,14 +24,14 @@ export interface WsEvent {
 
 /** Subscribes to /ws/fleet on the telemetry service; invalidates tracking & telemetry queries on events. */
 export function useFleetWs(onEvent?: (e: WsEvent) => void) {
-  const token = useAuthStore((s) => s.accessToken);
+  const signedIn = useAuthStore((s) => !!s.email);
   const qc = useQueryClient();
   const [connected, setConnected] = useState(false);
   const cbRef = useRef(onEvent);
   cbRef.current = onEvent;
 
   useEffect(() => {
-    if (!token) return;
+    if (!signedIn) return;
     let closed = false;
     let ws: WebSocket | null = null;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -88,7 +88,7 @@ export function useFleetWs(onEvent?: (e: WsEvent) => void) {
       if (retry) clearTimeout(retry);
       ws?.close();
     };
-  }, [token, qc]);
+  }, [signedIn, qc]);
 
   return connected;
 }

@@ -1,10 +1,12 @@
 # WebSocket Events
 
-Endpoint: `ws://<telemetry-service>:8013/ws/fleet?token=<access_token>`
+Endpoint: `ws://<telemetry-service>:8013/ws/fleet?ticket=<ticket>`
 (browser dev default: `ws://localhost:8013/ws/fleet`; proxied deployments should
 expose this path or point `NEXT_PUBLIC_WS_URL` at the public WS origin).
 
-- Authenticated with the same JWT as REST; unauthenticated upgrades are rejected.
+- Obtain a single-use, short-lived ticket with `POST /ws/ticket` over the authenticated REST
+  API (cookie or bearer). The access token never appears in the WebSocket URL.
+- Unauthenticated or reused-ticket upgrades are rejected.
 - Events are filtered server-side by the caller's organization — one org never receives another's telemetry.
 - On connect the server sends `{type:"connected", organization_id}`.
 - Heartbeat/keepalive is handled by the client reconnect loop (3 s backoff) plus TCP-level connection state.

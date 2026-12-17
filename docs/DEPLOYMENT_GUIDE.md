@@ -2,11 +2,16 @@
 
 ## Docker Compose (reference deployment)
 ```bash
-cp .env.example .env   # set JWT_SECRET, INGEST_KEY; SEED_DEMO=false for production
+cp .env.example .env   # set JWT_SECRET, INGEST_KEY, CREDENTIAL_ENCRYPTION_KEY; SEED_DEMO=false for production
 docker compose up -d --build
 docker compose --profile monitoring up -d   # Prometheus :9090, Grafana :3001
-docker compose --profile storage up -d      # MinIO :9002 (S3-compatible media)
+# S3-compatible media (MinIO :9002 + bucket bootstrap). Point ops-service at it:
+S3_ENDPOINT=http://minio:9000 docker compose --profile storage up -d
 ```
+Without `S3_ENDPOINT` media is stored on the `mediadata` volume. `TELEMETRY_RETENTION_MONTHS`
+(default 0 = keep forever) drops old monthly telemetry partitions at telemetry-service startup.
+`CREDENTIAL_ENCRYPTION_KEY` is required when `APP_ENV=production`; generate 32 random bytes,
+e.g. `openssl rand -base64 32`.
 Services build from `Dockerfile.service` (Rust) and `frontend/Dockerfile` (Next.js standalone).
 Ports: frontend 3010, gateway 8010, telemetry WS 8013, Postgres 5441, Redis 6381.
 
@@ -37,5 +42,6 @@ the gateway (8010) and frontend (3010). Terminate TLS there; keep services priva
 ## Scaling notes
 Stateless services scale horizontally behind the gateway (env `*_URL` per replica set).
 Telemetry writes are batched per sample with bounded pools (20 connections/service);
-for very high-rate fleets, partition `telemetry_events` monthly and add Redis Streams
-consumers (key layout documented in the architecture docs).
+`telemetry_events` is already partitioned monthly, so retention is a cheap `DROP TABLE` of
+old partitions. For very high-rate fleets add Redis Streams consumers (key layout
+documented in the architecture docs).

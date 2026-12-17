@@ -2,13 +2,18 @@
 
 Base path: `/api/v1` on the gateway (port 8010). All responses use
 `{ "data": … }` on success and `{ "error": { "code", "message" } }` on failure.
-Authentication: `Authorization: Bearer <access_token>` (8 h). Telemetry ingest also
+Authentication: browsers use HttpOnly session cookies (`aero_access`, `aero_refresh`)
+set by `/auth/login`; API clients send `Authorization: Bearer <access_token>` (1 h).
+API clients can request tokens in the JSON body with the header
+`x-session-mode: bearer` (the browser frontend never does). Telemetry ingest also
 accepts `x-ingest-key: <INGEST_KEY>`.
 
 ## Auth (auth-service)
-- `POST /auth/login` {email,password} → {access_token, refresh_token, user}
+- `POST /auth/login` {email,password} → sets cookies; body `{user, expires_in}`
+  (`x-session-mode: bearer` adds `access_token`/`refresh_token`)
 - `POST /auth/register` {email,password,full_name,organization_name?,role?}
-- `POST /auth/refresh` {refresh_token} · `POST /auth/logout` {refresh_token}
+- `POST /auth/refresh` (cookie or {refresh_token}) → rotates the session and sets new cookies
+- `POST /auth/logout` [{refresh_token}] (clears cookies) · `POST /auth/logout-all`
 - `GET /auth/me` · `GET /users` · `PATCH /users/{id}` (org admin)
 - `GET|POST /organizations`, `GET|PATCH /organizations/{id}`, `GET|POST /teams`, `GET /roles`
 

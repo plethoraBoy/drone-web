@@ -3,12 +3,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { BarChart3, Download, FileText } from "lucide-react";
 import { api } from "@/lib/api";
-import { useAuthStore } from "@/stores/auth";
 import { Panel, Loading, ErrorState, Empty, GhostBtn, StatusBadge, BatteryBar } from "@/components/ui";
 import { BarChart, Donut } from "@/components/Charts";
 
 export default function AnalyticsPage() {
-  const token = useAuthStore((s) => s.accessToken);
   const dashQ = useQuery({ queryKey: ["dashboard"], queryFn: () => api.dashboard(), refetchInterval: 15000 });
   const missionsQ = useQuery({ queryKey: ["missions-all"], queryFn: () => api.missions({ page_size: 100 }) });
 
@@ -88,7 +86,7 @@ export default function AnalyticsPage() {
         <Panel title="Export & Method">
           <div className="space-y-3 text-sm text-zinc-400">
             <p><span className="text-zinc-200 font-medium">CSV export</span> downloads the current fleet register (status, health, battery, last seen) from <code className="text-zinc-300">GET /analytics/export.csv</code> and is audit-logged.</p>
-            <p><span className="text-zinc-200 font-medium">Token for direct API access:</span> {token ? token.slice(0, 18) + "…" : "—"} (use the gateway at /api/v1 with your bearer token).</p>
+            <p><span className="text-zinc-200 font-medium">Session:</span> this browser is authenticated with an HttpOnly cookie; scripts cannot read the token. API clients exchange a key at <code className="text-zinc-300">POST /auth/api-key</code>.</p>
             <p>Numbers here are live aggregates over Postgres — flight sessions, missions, drones and telemetry. No values are fabricated; empty series stay empty.</p>
           </div>
         </Panel>

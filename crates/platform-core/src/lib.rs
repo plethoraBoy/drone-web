@@ -15,7 +15,9 @@ pub mod adapters;
 pub mod ardupilot;
 pub mod mavlink;
 pub mod pixhawk;
+pub mod secrets;
 pub mod seed;
+pub mod session;
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -28,6 +30,10 @@ pub struct Config {
     pub seed_demo: bool,
     pub media_dir: String,
     pub app_env: String,
+    /// Key material for reversible credential encryption (see `secrets`).
+    pub credential_key: Option<String>,
+    /// Explicit `COOKIE_SECURE` override; default is secure unless development.
+    pub cookie_secure_override: Option<bool>,
 }
 
 impl Config {
@@ -49,11 +55,28 @@ impl Config {
                 .unwrap_or(false),
             media_dir: std::env::var("MEDIA_DIR").unwrap_or_else(|_| "/data/media".into()),
             app_env: std::env::var("APP_ENV").unwrap_or_else(|_| "development".into()),
+            credential_key: std::env::var("CREDENTIAL_ENCRYPTION_KEY")
+                .ok()
+                .filter(|v| !v.trim().is_empty()),
+            cookie_secure_override: std::env::var("COOKIE_SECURE").ok().and_then(|v| {
+                match v.trim().to_ascii_lowercase().as_str() {
+                    "true" | "1" => Some(true),
+                    "false" | "0" => Some(false),
+                    _ => None,
+                }
+            }),
         }
     }
 
     pub fn is_production(&self) -> bool {
         self.app_env.eq_ignore_ascii_case("production")
+    }
+
+    /// `Secure` cookie attribute: on everywhere except plain-HTTP development
+    /// (override with `COOKIE_SECURE=true|false`).
+    pub fn cookie_secure(&self) -> bool {
+        self.cookie_secure_override
+            .unwrap_or_else(|| !self.app_env.eq_ignore_ascii_case("development"))
     }
 
     /// Refuse to boot with development defaults when APP_ENV=production.

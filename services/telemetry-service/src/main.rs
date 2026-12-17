@@ -118,10 +118,28 @@ async fn persist(
             t.lat.unwrap_or(0.0)
         ),
     };
-    let res = sqlx::query(
+    // telemetry_events is partitioned by event_time, so dedupe_key uniqueness
+    // lives in the ledger claimed in the same transaction as the event.
+    let mut tx = st
+        .app
+        .pool
+        .begin()
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    let claimed =
+        sqlx::query("INSERT INTO telemetry_dedupe (dedupe_key) VALUES ($1) ON CONFLICT DO NOTHING")
+            .bind(&dedupe)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| ApiError::Internal(e.to_string()))?;
+    if claimed.rows_affected() == 0 {
+        tx.rollback().await.ok();
+        return Ok(false); // duplicate
+    }
+    sqlx::query(
         "INSERT INTO telemetry_events (drone_id,organization_id,source,sequence,dedupe_key,flight_mode,armed,lat,lng,altitude,relative_altitude,ground_speed,vertical_speed,heading,pitch,roll,yaw,flight_duration_secs,mission_progress,gps_fix,satellites,gps_accuracy,battery_pct,battery_voltage,battery_current,battery_temp,battery_remaining_secs,battery_health,signal_strength,latency_ms,link_quality,packet_loss,imu,compass_status,barometer,sensor_health,motor_status,fc_warnings,camera_status,payload,raw,event_time) \
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42) \
-         ON CONFLICT (dedupe_key) DO NOTHING",
+         ON CONFLICT DO NOTHING",
     ).bind(drone_id).bind(org).bind(source).bind(t.sequence).bind(&dedupe)
      .bind(&t.flight_mode).bind(t.armed).bind(t.lat).bind(t.lng).bind(t.altitude).bind(t.relative_altitude)
      .bind(t.ground_speed).bind(t.vertical_speed).bind(t.heading).bind(t.pitch).bind(t.roll).bind(t.yaw)
@@ -136,10 +154,10 @@ async fn persist(
      .bind(t.camera_status.clone().unwrap_or_else(|| serde_json::json!({})))
      .bind(t.payload.clone().unwrap_or_else(|| serde_json::json!({})))
      .bind(t.raw.clone().unwrap_or_else(|| serde_json::json!({}))).bind(et)
-     .execute(&st.app.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
-    if res.rows_affected() == 0 {
-        return Ok(false);
-    } // duplicate
+     .execute(&mut *tx).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+    tx.commit()
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
 
     if let (Some(lat), Some(lng)) = (t.lat, t.lng) {
         sqlx::query("INSERT INTO telemetry_positions (drone_id,lat,lng,altitude,heading,event_time) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING")
@@ -2484,6 +2502,31 @@ async fn main() -> anyhow::Result<()> {
     init_tracing("telemetry-service");
     let cfg = Config::from_env("telemetry-service", 8013);
     let app_state = AppState::new(cfg).await?;
+    // Keep monthly telemetry partitions ahead of the clock; the DEFAULT
+    // partition catches stragglers if this ever fails.
+    match sqlx::query_scalar::<_, i32>("SELECT ensure_telemetry_partitions(6)")
+        .fetch_one(&app_state.pool)
+        .await
+    {
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "could not ensure telemetry partitions"),
+    }
+    let retention_months: i32 = std::env::var("TELEMETRY_RETENTION_MONTHS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if retention_months > 0 {
+        match sqlx::query_scalar::<_, i32>(
+            "SELECT drop_telemetry_partitions_before(now() - make_interval(months => $1))",
+        )
+        .bind(retention_months)
+        .fetch_one(&app_state.pool)
+        .await
+        {
+            Ok(dropped) => tracing::info!(dropped, retention_months, "telemetry retention applied"),
+            Err(e) => tracing::warn!(error = %e, "telemetry retention failed"),
+        }
+    }
     let (tx, _rx) = broadcast::channel::<String>(1024);
     let state = TelState { app: app_state, tx };
     tokio::spawn(simulator_worker(state.clone()));

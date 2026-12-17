@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import { Fragment, ReactNode, useEffect, useState } from "react";
 import { useAuthStore } from "@/stores/auth";
-import { api } from "@/lib/api";
+import { api, bootstrapSession } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
 import { useFleetWs } from "@/hooks/useFleetWs";
 import { useThemeStore, applyTheme } from "@/stores/theme";
@@ -112,7 +112,7 @@ function RailItem({ item, active, badge }: { item: NavItem; active: boolean; bad
 export function Shell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { email, role, clear, accessToken, selectedDroneId } = useAuthStore();
+  const { email, role, clear, selectedDroneId, sessionChecked } = useAuthStore();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetClosing, setSheetClosing] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -164,18 +164,21 @@ export function Shell({ children }: { children: ReactNode }) {
   }, [sheetOpen]);
 
   useEffect(() => {
-    // Runs with or without a token: persisted sessions rehydrate within this
-    // grace period, while a device with no session is sent to /login.
-    const t = setTimeout(() => {
-      if (!useAuthStore.getState().accessToken) router.replace("/login");
-    }, 800);
-    return () => clearTimeout(t);
-  }, [accessToken, router]);
+    // Validate the HttpOnly cookie session against the API on every page load;
+    // bootstrapSession rotates an expired access cookie once before giving up.
+    let cancelled = false;
+    bootstrapSession().then((valid) => {
+      if (!cancelled && !valid) router.replace("/login");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
-  const alertsQ = useQuery({ queryKey: ["alerts-count"], queryFn: () => api.alerts({ status: "ACTIVE", page_size: 1 }), refetchInterval: 20_000, enabled: !!accessToken });
+  const alertsQ = useQuery({ queryKey: ["alerts-count"], queryFn: () => api.alerts({ status: "ACTIVE", page_size: 1 }), refetchInterval: 20_000, enabled: !!email });
   const activeAlerts = alertsQ.data?.total ?? 0;
-  const trackQ = useQuery({ queryKey: ["tracking"], queryFn: () => api.trackingFleet(), refetchInterval: 8000, enabled: !!accessToken });
-  const missionsQ = useQuery({ queryKey: ["shell-running-missions"], queryFn: () => api.missions({ status: "RUNNING", page_size: 5 }), enabled: !!accessToken, staleTime: 15_000, retry: 0 });
+  const trackQ = useQuery({ queryKey: ["tracking"], queryFn: () => api.trackingFleet(), refetchInterval: 8000, enabled: !!email });
+  const missionsQ = useQuery({ queryKey: ["shell-running-missions"], queryFn: () => api.missions({ status: "RUNNING", page_size: 5 }), enabled: !!email, staleTime: 15_000, retry: 0 });
 
   const displayName = (email?.split("@")[0] ?? "Operator").replace(/^\w/, (c) => c.toUpperCase());
   const isActive = (href: string) => pathname === href || pathname.startsWith(href + "/");
@@ -193,15 +196,18 @@ export function Shell({ children }: { children: ReactNode }) {
     }, 200);
   };
   const toggleSheet = () => (sheetOpen ? closeSheet() : openSheet());
-  const signOut = () => {
-    // Revoke the refresh session server-side before dropping local state.
-    const refreshToken = useAuthStore.getState().refreshToken;
-    if (refreshToken) api.logout(refreshToken).catch(() => {});
+  const signOut = async () => {
+    // Revoke the cookie session server-side before dropping local state.
+    try {
+      await api.logout();
+    } catch {
+      /* best effort: local state is cleared regardless */
+    }
     clear();
     router.replace("/login");
   };
 
-  if (!accessToken) return <div className="flex h-screen items-center justify-center text-sm t3">Connecting to operations…</div>;
+  if (!email || !sessionChecked) return <div className="flex h-screen items-center justify-center text-sm t3">Connecting to operations…</div>;
 
   const drones = trackQ.data ?? [];
   const active = drones.find((d) => d.id === selectedDroneId) ?? drones.find((d) => d.status === "IN_FLIGHT") ?? drones[0];

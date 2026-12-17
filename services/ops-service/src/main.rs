@@ -9,11 +9,36 @@ use axum::{
     routing::{get, post},
     Router,
 };
+use base64::Engine as _;
 use platform_core::*;
 use serde::Deserialize;
 use std::collections::HashMap;
 
+mod s3;
+
 type S = State<AppState>;
+
+/// Store an integration credential as reversible ciphertext. A credential
+/// must be usable outbound later, so it cannot be a one-way hash.
+async fn save_integration_credential(
+    s: &AppState,
+    integration_id: uuid::Uuid,
+    credential: &str,
+) -> ApiResult<()> {
+    let sealed = secrets::encrypt_secret(&s.cfg, credential)?;
+    sqlx::query("DELETE FROM integration_credentials WHERE integration_id=$1")
+        .bind(integration_id)
+        .execute(&s.pool)
+        .await
+        .ok();
+    sqlx::query("INSERT INTO integration_credentials (integration_id,kind,encrypted_value) VALUES ($1,'api_key_enc',$2)")
+        .bind(integration_id)
+        .bind(sealed)
+        .execute(&s.pool)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?;
+    Ok(())
+}
 
 async fn org_row(s: &AppState, user: &AuthUser, table: &str, id: uuid::Uuid) -> ApiResult<()> {
     let q = format!("SELECT count(*) FROM {table} WHERE id=$1 AND organization_id=$2");
@@ -323,37 +348,6 @@ struct MediaReq {
     content_base64: Option<String>,
 }
 
-fn b64_decode(input: &str) -> Vec<u8> {
-    // minimal standard base64 decoder (files are stored to the media volume)
-    let table = |b: u8| -> Option<u32> {
-        match b {
-            b'A'..=b'Z' => Some((b - b'A') as u32),
-            b'a'..=b'z' => Some((b - b'a') as u32 + 26),
-            b'0'..=b'9' => Some((b - b'0') as u32 + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    };
-    let padding = input.bytes().rev().take_while(|b| *b == b'=').count();
-    let bytes: Vec<u8> = input.bytes().filter(|b| table(*b).is_some()).collect();
-    let mut out = Vec::new();
-    for chunk in bytes.chunks(4) {
-        let mut vals = [0u32; 4];
-        for (i, c) in chunk.iter().enumerate() {
-            vals[i] = table(*c).unwrap_or(0);
-        }
-        let n = (vals[0] << 18) | (vals[1] << 12) | (vals[2] << 6) | vals[3];
-        out.push((n >> 16) as u8);
-        out.push((n >> 8) as u8);
-        out.push(n as u8);
-    }
-    for _ in 0..padding {
-        out.pop();
-    }
-    out
-}
-
 async fn list_media(
     State(s): S,
     user: AuthUser,
@@ -391,7 +385,9 @@ async fn upload_media(State(s): S, user: AuthUser, Json(b): Json<MediaReq>) -> A
                 MAX_MEDIA_BYTES / 1024 / 1024
             )));
         }
-        let bytes = b64_decode(b64);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|_| ApiError::Validation("content_base64 is not valid base64".into()))?;
         if bytes.len() > MAX_MEDIA_BYTES {
             return Err(ApiError::Validation(format!(
                 "file exceeds the {} MB media limit",
@@ -399,14 +395,24 @@ async fn upload_media(State(s): S, user: AuthUser, Json(b): Json<MediaReq>) -> A
             )));
         }
         size = bytes.len() as i64;
-        let dir = std::path::Path::new(&s.cfg.media_dir);
-        tokio::fs::create_dir_all(dir)
-            .await
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
-        storage_path = format!("{}/{}", s.cfg.media_dir, uuid::Uuid::new_v4());
-        tokio::fs::write(&storage_path, &bytes)
-            .await
-            .map_err(|e| ApiError::Internal(e.to_string()))?;
+        if let Some(store) = s3::S3Store::from_env() {
+            // S3-compatible object storage (MinIO in the storage profile).
+            let key = format!("media/{}/{}", user.org_id, uuid::Uuid::new_v4().simple());
+            if let Err(e) = store.put(&key, &bytes).await {
+                tracing::warn!(error = %e, "object storage media upload failed");
+                return Err(ApiError::Unavailable("media storage unavailable".into()));
+            }
+            storage_path = format!("s3://{}/{}", store.bucket(), key);
+        } else {
+            let dir = std::path::Path::new(&s.cfg.media_dir);
+            tokio::fs::create_dir_all(dir)
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?;
+            storage_path = format!("{}/{}", s.cfg.media_dir, uuid::Uuid::new_v4());
+            tokio::fs::write(&storage_path, &bytes)
+                .await
+                .map_err(|e| ApiError::Internal(e.to_string()))?;
+        }
     }
     let id: uuid::Uuid = sqlx::query_scalar(
         "INSERT INTO media_files (organization_id,drone_id,mission_id,uploaded_by,name,mime_type,size_bytes,storage_path,kind,metadata) \
@@ -444,9 +450,19 @@ async fn download_media(
     if path.is_empty() {
         return Err(ApiError::NotFound);
     }
-    let bytes = tokio::fs::read(&path)
-        .await
-        .map_err(|_| ApiError::NotFound)?;
+    let bytes = if let Some((bucket, key)) = s3::parse_uri(&path) {
+        let store = s3::S3Store::from_env().ok_or_else(|| {
+            ApiError::Unavailable("media object storage is not configured".into())
+        })?;
+        if bucket != store.bucket() {
+            return Err(ApiError::NotFound);
+        }
+        store.get(key).await.map_err(|_| ApiError::NotFound)?
+    } else {
+        tokio::fs::read(&path)
+            .await
+            .map_err(|_| ApiError::NotFound)?
+    };
     audit(
         &s.pool,
         Some(&user),
@@ -464,6 +480,10 @@ async fn download_media(
                 header::CONTENT_DISPOSITION,
                 format!("attachment; filename=\"{safe_name}\""),
             ),
+            // The uploader controls the declared MIME type: force a download
+            // and forbid content sniffing so it can never execute as a page.
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
         ],
         bytes,
     )
@@ -481,7 +501,13 @@ async fn delete_media(
         .fetch_one(&s.pool)
         .await
         .unwrap_or_default();
-    if !path.is_empty() {
+    if let Some((bucket, key)) = s3::parse_uri(&path) {
+        if let Some(store) = s3::S3Store::from_env() {
+            if bucket == store.bucket() {
+                let _ = store.delete(key).await;
+            }
+        }
+    } else if !path.is_empty() {
         let _ = tokio::fs::remove_file(&path).await;
     }
     sqlx::query("DELETE FROM media_files WHERE id=$1")
@@ -499,6 +525,34 @@ async fn delete_media(
     )
     .await;
     Ok(no_content())
+}
+
+/// Targets an integration probe must never touch: loopback, link-local
+/// (cloud metadata), unspecified, multicast and broadcast.
+fn blocked_probe_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    let ip = match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        other => other,
+    };
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+        }
+        IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
 }
 
 // ------------------------------------------------------------------ integrations
@@ -541,12 +595,7 @@ async fn create_integration(
      .bind(b.supported_devices.unwrap_or_default()).bind(b.config.unwrap_or_else(|| serde_json::json!({})))
      .fetch_one(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
     if let Some(cred) = &b.credential {
-        // Never store a usable plaintext secret. A one-way Argon2id hash is
-        // kept as a marker; outbound use of integration credentials requires
-        // reversible encryption (KMS/age) before it can be implemented.
-        let hash = hash_password(cred)?;
-        sqlx::query("INSERT INTO integration_credentials (integration_id,kind,encrypted_value) VALUES ($1,'api_key_hash',$2)")
-            .bind(id).bind(hash).execute(&s.pool).await.ok();
+        save_integration_credential(&s, id, cred).await?;
     }
     audit(
         &s.pool,
@@ -594,21 +643,33 @@ async fn test_integration(
                 let host = endpoint
                     .rsplit(':')
                     .nth(1)
-                    .map(|h| h.trim_start_matches('/').trim_start_matches("/"))
+                    .map(|h| h.trim_start_matches('/'))
                     .unwrap_or("127.0.0.1");
-                match tokio::time::timeout(
-                    std::time::Duration::from_secs(3),
-                    tokio::net::TcpStream::connect((host, port)),
-                )
-                .await
-                {
-                    Ok(Ok(_)) => (
-                        "CONNECTED".into(),
-                        format!(
-                            "endpoint {endpoint} accepts connections (handshake not yet verified)"
+                let addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port))
+                    .await
+                    .map(|it| it.collect())
+                    .unwrap_or_default();
+                // Never probe loopback/link-local targets (e.g. cloud metadata
+                // at 169.254.169.254) on behalf of a tenant admin.
+                match addrs.into_iter().find(|a| !blocked_probe_ip(a.ip())) {
+                    Some(addr) => match tokio::time::timeout(
+                        std::time::Duration::from_secs(3),
+                        tokio::net::TcpStream::connect(addr),
+                    )
+                    .await
+                    {
+                        Ok(Ok(_)) => (
+                            "CONNECTED".into(),
+                            format!(
+                                "endpoint {endpoint} accepts connections (handshake not yet verified)"
+                            ),
                         ),
+                        _ => ("ERROR".into(), format!("cannot reach {endpoint}")),
+                    },
+                    None => (
+                        "ERROR".into(),
+                        format!("endpoint {endpoint} resolves only to blocked addresses"),
                     ),
-                    _ => ("ERROR".into(), format!("cannot reach {endpoint}")),
                 }
             }
             None => (
@@ -643,6 +704,18 @@ async fn patch_integration(
     sqlx::query("UPDATE drone_integrations SET name=COALESCE($1,name), protocol=COALESCE($2,protocol), endpoint=COALESCE($3,endpoint), supported_devices=COALESCE($4,supported_devices), config=COALESCE($5,config), updated_at=now() WHERE id=$6")
         .bind(&b.name).bind(&b.protocol).bind(&b.endpoint).bind(&b.supported_devices).bind(&b.config).bind(id)
         .execute(&s.pool).await.map_err(|e| ApiError::Internal(e.to_string()))?;
+    if let Some(cred) = &b.credential {
+        save_integration_credential(&s, id, cred).await?;
+    }
+    audit(
+        &s.pool,
+        Some(&user),
+        "integration.update",
+        "drone_integration",
+        Some(id),
+        serde_json::json!({"credential_rotated": b.credential.is_some()}),
+    )
+    .await;
     Ok(ok(serde_json::json!({"id": id})))
 }
 
@@ -720,10 +793,54 @@ async fn datasets(State(s): S, user: AuthUser) -> ApiResult<Response> {
     ))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::IpAddr;
+
+    #[test]
+    fn probes_cannot_reach_loopback_or_metadata() {
+        for ip in [
+            "127.0.0.1",
+            "169.254.169.254",
+            "0.0.0.0",
+            "224.0.0.1",
+            "::1",
+            "fe80::1",
+            "::ffff:127.0.0.1",
+            "::ffff:169.254.169.254",
+        ] {
+            assert!(
+                blocked_probe_ip(ip.parse::<IpAddr>().unwrap()),
+                "{ip} must be blocked"
+            );
+        }
+        for ip in ["10.0.0.5", "192.168.1.50", "8.8.8.8", "fd00::1"] {
+            assert!(
+                !blocked_probe_ip(ip.parse::<IpAddr>().unwrap()),
+                "{ip} should be allowed"
+            );
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     init_tracing("ops-service");
     let cfg = Config::from_env("ops-service", 8015);
+    if cfg.is_production() && cfg.credential_key.is_none() {
+        anyhow::bail!("CREDENTIAL_ENCRYPTION_KEY is required in production");
+    }
+    if cfg.credential_key.is_some() {
+        // Fail at boot rather than when the first credential is saved.
+        secrets::encrypt_secret(&cfg, "boot-check")
+            .map_err(|e| anyhow::anyhow!("CREDENTIAL_ENCRYPTION_KEY is invalid: {e}"))?;
+    }
+    if s3::S3Store::from_env().is_some() {
+        tracing::info!("media storage: S3-compatible object storage");
+    } else {
+        tracing::info!(dir = %cfg.media_dir, "media storage: local volume");
+    }
     let state = AppState::new(cfg).await?;
 
     let app = Router::new()

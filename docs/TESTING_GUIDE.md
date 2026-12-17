@@ -1,24 +1,62 @@
 # Testing Guide
 
-## What is verified in this delivery
-1. **Builds**: `docker compose build` (all Rust services) and `npm run build` in `frontend/` (Next.js type-check + 18 routes) pass.
-2. **End-to-end API workflow** (29 checks against the running stack): login, refresh token, unauthenticated rejection, fleet seeding, simulator telemetry flowing, manual ingest, duplicate-sequence rejection, critical-battery alert raise/ack/resolve, physical-drone creation, physical command REJECTED (not faked), mission create→validate→submit→approve→execute, simulated command lifecycle reaching COMPLETED with acknowledgements, mission RUNNING, command idempotency, media upload+download byte equality, dashboard aggregates, API key creation, audit log presence, second-organization registration, tenant isolation (empty fleet + 404 cross-org).
-3. **WebSocket**: `/ws/fleet?token=…` connects, rejects the unauthenticated case at the service layer, and streams org-filtered `drone.telemetry.updated` events.
-4. **Frontend smoke**: login page and all app routes serve HTTP 200 from the production build.
+## Test layers
 
-## Running the checks
+1. **Rust unit tests** — `cargo test --workspace`
+   - `platform-core`: MAVLink codec/state, Pixhawk and ArduPilot profiles, JWT/password
+     primitives, session-cookie parsing/attributes, AES-256-GCM credential
+     encryption (round-trip, wrong key, tampering, hex keys).
+   - `auth-service`: registration/role policy and login throttling.
+   - `ops-service`: S3 key validation, SigV4 helpers and an optional MinIO round-trip
+     (`S3_*` configured).
+   - `telemetry-service`: parameter packing, auto-discovery, mission-upload mapping.
+
+2. **API integration suite** — `node scripts/integration.mjs` against the running stack
+   (`docker compose up -d --build`). It reports its own pass/fail count and exits
+   non-zero on failure. Coverage includes:
+   - gateway health; admin login; `/auth/me`
+   - HttpOnly cookie sessions: `Set-Cookie` flags, refresh-cookie path scope,
+     no tokens in the browser JSON body, cookie authentication, foreign-origin
+     (CSRF) rejection for refresh and login, same-origin refresh rotation,
+     and logout revocation from the refresh cookie alone
+   - registration restrictions (privileged role/organization rejected, viewer created)
+   - refresh-token rotation, replay rejection and family revocation
+   - RBAC escalation rejection and tenant isolation (foreign IDs are 404)
+   - forged identity headers rejected by telemetry-service directly
+   - WebSocket ticket issuance, API-key creation/exchange/rejection
+   - simulated command lifecycle reaching COMPLETED
+
+3. **Browser E2E** — `cd frontend && npx playwright test` (Playwright + Chromium).
+   Requires the stack on `http://localhost:3010` (override with `E2E_BASE_URL` /
+   `E2E_API_URL`). Tests in `frontend/e2e/`:
+   - anonymous visitors are redirected to `/login`
+   - login sets `HttpOnly` access/refresh cookies with the expected paths; neither
+     `document.cookie` nor `localStorage` contains a token
+   - the cookie session survives a full page reload
+   - cookie-authenticated writes with a foreign `Origin` are rejected (403)
+   - sign-out clears the session and re-protects the app
+   - wrong credentials show an error and do not sign in
+
+4. **Builds / CI** — `.github/workflows/ci.yml` runs `cargo fmt --check`, clippy,
+   `cargo test`, frontend typecheck/build, and the compose-backed API suite.
+
+## Running locally
+
 ```bash
 docker compose up -d --build
-# then exercise the API with your client of choice against http://localhost:8010/api/v1
-# (login: admin@skyline.local / Admin123! when SEED_DEMO=true)
-curl -s localhost:8010/health
+node scripts/integration.mjs
+cd frontend && npx playwright test
 ```
 
-## Unit tests
-`platform-core` contains unit tests for password hashing and JWT round-trip
-(`cargo test -p platform-core` in a Rust container). Mission-service contains
-haversine/validation helpers covered end-to-end by the checks above.
+Demo login when `SEED_DEMO=true`: `admin@skyline.local / Admin123!`.
 
 ## Not verified (requires hardware/credentials)
-- Real MAVLink/PX4/ArduPilot flight: needs a physical aircraft or SITL bridge, configured endpoint and vendor credentials. The adapter boundary, rejection behaviour and telemetry normalization are in place; flight is not claimed.
-- Email notifications, PDF report rendering, and production TLS: extension points documented in SECURITY_AND_SAFETY.md / DEPLOYMENT_GUIDE.md.
+
+- Real MAVLink/PX4/ArduPilot flight: needs a physical aircraft or SITL bridge, a
+  configured endpoint and vendor credentials. The adapter boundary, rejection
+  behaviour and telemetry normalization are covered by unit tests; real flight is
+  not claimed.
+- Email notifications, PDF report rendering and production TLS: extension points
+  documented in SECURITY_AND_SAFETY.md / DEPLOYMENT_GUIDE.md.
+- Live MinIO: the compose `storage` profile is provided, but the S3 media backend was
+  round-trip tested against an S3-compatible endpoint rather than a live MinIO server.

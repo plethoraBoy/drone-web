@@ -12,20 +12,17 @@ export class ApiError extends Error {
 
 let refreshInFlight: Promise<boolean> | null = null;
 
-/** Rotate the session once (single-flight) and store the new token pair. */
+/** Rotate the cookie session once (single-flight). New cookies are set by the response. */
 async function refreshSession(): Promise<boolean> {
-  const { refreshToken } = useAuthStore.getState();
-  if (!refreshToken) return false;
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
-        const res = await request<{ access_token: string; refresh_token: string }>(
-          "/auth/refresh",
-          { method: "POST", body: JSON.stringify({ refresh_token: refreshToken }) },
-          true,
-        );
-        useAuthStore.getState().setTokens(res.access_token, res.refresh_token);
-        return true;
+        const res = await fetch(`${API_BASE}/auth/refresh`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+        });
+        return res.ok;
       } catch {
         return false;
       } finally {
@@ -36,18 +33,20 @@ async function refreshSession(): Promise<boolean> {
   return refreshInFlight;
 }
 
+const NO_REFRESH = ["/auth/login", "/auth/register", "/auth/refresh", "/auth/logout", "/auth/logout-all", "/auth/api-key"];
+
 async function request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
-  const token = useAuthStore.getState().accessToken;
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
+    // Session cookies are HttpOnly; the browser attaches them automatically.
+    credentials: "include",
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init.headers ?? {}),
     },
   });
-  // Expired access token: rotate the session once, then retry.
-  if (res.status === 401 && !retried && !path.startsWith("/auth/")) {
+  // Expired access cookie: rotate the session once, then retry.
+  if (res.status === 401 && !retried && !NO_REFRESH.includes(path)) {
     if (await refreshSession()) return request<T>(path, init, true);
     useAuthStore.getState().clear();
   }
@@ -74,14 +73,13 @@ const qs = (params: Record<string, string | number | undefined>) => {
 export const api = {
   // auth
   login: (email: string, password: string) =>
-    request<{ access_token: string; refresh_token: string; user: { id: string; email: string; role: string; organization_id: string } }>(
+    request<{ expires_in: number; user: { id: string; email: string; role: string; organization_id: string } }>(
       "/auth/login",
       { method: "POST", body: JSON.stringify({ email, password }) },
     ),
   register: (body: Record<string, unknown>) => request("/auth/register", { method: "POST", body: JSON.stringify(body) }),
-  refresh: (refresh_token: string) =>
-    request<{ access_token: string; refresh_token: string }>("/auth/refresh", { method: "POST", body: JSON.stringify({ refresh_token }) }),
-  logout: (refresh_token: string) => request("/auth/logout", { method: "POST", body: JSON.stringify({ refresh_token }) }),
+  refresh: () => request<{ expires_in: number }>("/auth/refresh", { method: "POST" }),
+  logout: () => request("/auth/logout", { method: "POST" }),
   logoutAll: () => request("/auth/logout-all", { method: "POST" }),
   wsTicket: () => request<{ ticket: string; expires_in: number }>("/ws/ticket", { method: "POST" }),
   me: () => request<{ id: string; email: string; full_name: string; role: string; organization_id: string | null }>("/auth/me"),
@@ -100,7 +98,7 @@ export const api = {
   createDrone: (body: Record<string, unknown>) => request("/drones", { method: "POST", body: JSON.stringify(body) }),
   patchDrone: (id: string, body: Record<string, unknown>) =>
     request(`/drones/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
-  archiveDrone: (id: string) => fetch(`${API_BASE}/drones/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${useAuthStore.getState().accessToken}` } }),
+  archiveDrone: (id: string) => request(`/drones/${id}`, { method: "DELETE" }),
   droneHealth: (id: string) => request<Record<string, unknown>>(`/drones/${id}/health`),
   droneHistory: (id: string) => request<Record<string, unknown>>(`/drones/${id}/history`),
   droneHardware: (id: string) => request<Record<string, unknown>[]>(`/drones/${id}/hardware`),
@@ -159,7 +157,7 @@ export const api = {
   createMaintenance: (body: Record<string, unknown>) => request("/maintenance", { method: "POST", body: JSON.stringify(body) }),
   media: (params: Record<string, string | number | undefined> = {}) => request<import("./types").Paged<Record<string, unknown>>>(`/media${qs(params)}`),
   uploadMedia: (body: Record<string, unknown>) => request("/media/upload", { method: "POST", body: JSON.stringify(body) }).catch(() => request("/media", { method: "POST", body: JSON.stringify(body) })),
-  deleteMedia: (id: string) => fetch(`${API_BASE}/media/${id}`, { method: "DELETE", headers: { Authorization: `Bearer ${useAuthStore.getState().accessToken}` } }),
+  deleteMedia: (id: string) => request(`/media/${id}`, { method: "DELETE" }),
   mediaDownloadUrl: (id: string) => `${API_BASE}/media/${id}/download`,
   integrations: () => request<Record<string, unknown>[]>("/integrations"),
   createIntegration: (body: Record<string, unknown>) => request("/integrations", { method: "POST", body: JSON.stringify(body) }),
@@ -175,3 +173,20 @@ export const api = {
 
 export const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? "ws://localhost:8013/ws/fleet";
 export const API_BASE_URL = API_BASE;
+
+/**
+ * Restore the session from the HttpOnly cookie on page load. `request`
+ * transparently rotates an expired access cookie once, so this also handles
+ * returning after the access token lifetime.
+ */
+export async function bootstrapSession(): Promise<boolean> {
+  const store = useAuthStore.getState();
+  try {
+    const me = await api.me();
+    store.setProfile(me);
+    return true;
+  } catch {
+    store.clear();
+    return false;
+  }
+}

@@ -7,4 +7,7 @@ backup*.sql
 __pycache__/
 *.pyc
 *.tsbuildinfo
+test-results/
+playwright-report/
+blob-report/
 docker-compose.override.yml

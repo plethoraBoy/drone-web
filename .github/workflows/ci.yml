@@ -46,7 +46,7 @@ jobs:
     name: API integration (docker compose)
     runs-on: ubuntu-latest
     needs: [rust, frontend]
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -56,6 +56,15 @@ jobs:
         run: docker compose up -d --build --wait
       - name: Run the API integration suite
         run: node scripts/integration.mjs
+      - name: Install frontend test dependencies
+        run: cd frontend && npm ci
+      - name: Install Chromium (Playwright)
+        run: cd frontend && npx playwright install --with-deps chromium
+      - name: Browser E2E (Playwright)
+        run: cd frontend && npx playwright test
+        env:
+          E2E_BASE_URL: http://localhost:3010
+          E2E_API_URL: http://localhost:8010/api/v1
       - name: Container logs on failure
         if: failure()
         run: docker compose logs --tail 120

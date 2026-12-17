@@ -3,6 +3,7 @@
 
 use axum::{
     extract::{Path, State},
+    http::{header, HeaderMap, HeaderValue},
     routing::{get, post},
     Router,
 };
@@ -112,7 +113,24 @@ struct RegisterReq {
 }
 #[derive(Deserialize)]
 struct RefreshReq {
-    refresh_token: String,
+    refresh_token: Option<String>,
+}
+
+/// Attach the session cookies to a response. The web client never receives
+/// tokens in the body, so they cannot leak through XSS-accessible storage.
+fn with_cookies(
+    mut resp: axum::response::Response,
+    cookies: [String; 2],
+) -> axum::response::Response {
+    // Responses that carry session cookies must never be cached.
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    for c in cookies {
+        if let Ok(v) = HeaderValue::from_str(&c) {
+            resp.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+    resp
 }
 #[derive(Deserialize)]
 struct OrgReq {
@@ -130,6 +148,7 @@ struct UserPatch {
 
 async fn login(
     State(s): State<AppState>,
+    headers: HeaderMap,
     Json(body): Json<LoginReq>,
 ) -> ApiResult<axum::response::Response> {
     let email = body.email.trim().to_lowercase();
@@ -180,13 +199,21 @@ async fn login(
         serde_json::json!({}),
     )
     .await;
-    Ok(ok(serde_json::json!({
-        "access_token": issue_access(&s.cfg, &auth),
-        "refresh_token": refresh,
-        "token_type": "Bearer",
-        "expires_in": ACCESS_TTL_SECS,
-        "user": {"id": auth.user_id, "email": auth.email, "role": auth.role, "organization_id": auth.org_id}
-    })))
+    let access = issue_access(&s.cfg, &auth);
+    let user = serde_json::json!({"id": auth.user_id, "email": auth.email, "role": auth.role, "organization_id": auth.org_id});
+    let mut resp = if session::bearer_requested(&headers) {
+        ok(serde_json::json!({
+            "access_token": access,
+            "refresh_token": refresh,
+            "token_type": "Bearer",
+            "expires_in": ACCESS_TTL_SECS,
+            "user": user,
+        }))
+    } else {
+        ok(serde_json::json!({"expires_in": ACCESS_TTL_SECS, "user": user}))
+    };
+    resp = with_cookies(resp, session::session_cookies(&s.cfg, &access, &refresh));
+    Ok(resp)
 }
 
 async fn register(
@@ -229,9 +256,16 @@ async fn register(
 
 async fn refresh(
     State(s): State<AppState>,
-    Json(body): Json<RefreshReq>,
+    headers: HeaderMap,
+    body: Option<Json<RefreshReq>>,
 ) -> ApiResult<axum::response::Response> {
-    let c = decode_token(&s.cfg, &body.refresh_token)?;
+    // Browser sessions carry the refresh token in an HttpOnly cookie and post
+    // no body; API clients may keep posting it in the body.
+    let refresh_token = body
+        .and_then(|Json(b)| b.refresh_token)
+        .or_else(|| session::cookie(&headers, session::REFRESH_COOKIE))
+        .ok_or(ApiError::Unauthorized)?;
+    let c = decode_token(&s.cfg, &refresh_token)?;
     if c.typ != "refresh" {
         return Err(ApiError::Unauthorized);
     }
@@ -291,33 +325,68 @@ async fn refresh(
         .await
         .map_err(|e| ApiError::Internal(e.to_string()))?;
 
-    Ok(ok(serde_json::json!({
-        "access_token": issue_access(&s.cfg, &auth),
-        "refresh_token": new_refresh,
-        "token_type": "Bearer",
-        "expires_in": ACCESS_TTL_SECS,
-    })))
+    let access = issue_access(&s.cfg, &auth);
+    let mut resp = if session::bearer_requested(&headers) {
+        ok(serde_json::json!({
+            "access_token": access,
+            "refresh_token": new_refresh,
+            "token_type": "Bearer",
+            "expires_in": ACCESS_TTL_SECS,
+        }))
+    } else {
+        ok(serde_json::json!({"expires_in": ACCESS_TTL_SECS}))
+    };
+    resp = with_cookies(
+        resp,
+        session::session_cookies(&s.cfg, &access, &new_refresh),
+    );
+    Ok(resp)
 }
 
+/// Logout only needs the refresh token: the session is revoked even when the
+/// short-lived access token has already expired. The token is signature-
+/// verified, never trusted as an unauthenticated identifier.
 async fn logout(
     State(s): State<AppState>,
-    user: AuthUser,
-    Json(body): Json<RefreshReq>,
+    headers: HeaderMap,
+    body: Option<Json<RefreshReq>>,
 ) -> ApiResult<axum::response::Response> {
-    if let Ok(c) = decode_token(&s.cfg, &body.refresh_token) {
-        sqlx::query("UPDATE user_sessions SET revoked_at=now(), revoked_reason='logout' WHERE refresh_jti=$1 AND user_id=$2 AND revoked_at IS NULL")
-            .bind(&c.jti).bind(user.user_id).execute(&s.pool).await.ok();
+    let refresh_token = body
+        .and_then(|Json(b)| b.refresh_token)
+        .or_else(|| session::cookie(&headers, session::REFRESH_COOKIE));
+    let mut actor: Option<AuthUser> = None;
+    if let Some(token) = refresh_token {
+        if let Ok(c) = decode_token(&s.cfg, &token) {
+            if c.typ == "refresh" {
+                if let (Ok(uid), Ok(org)) = (
+                    uuid::Uuid::parse_str(&c.sub),
+                    uuid::Uuid::parse_str(&c.org_id),
+                ) {
+                    actor = Some(AuthUser {
+                        user_id: uid,
+                        email: c.email.clone(),
+                        org_id: org,
+                        role: c.role.clone(),
+                    });
+                }
+                sqlx::query("UPDATE user_sessions SET revoked_at=now(), revoked_reason='logout' WHERE refresh_jti=$1 AND revoked_at IS NULL")
+                    .bind(&c.jti).execute(&s.pool).await.ok();
+            }
+        }
     }
     audit(
         &s.pool,
-        Some(&user),
+        actor.as_ref(),
         "auth.logout",
         "user",
-        Some(user.user_id),
+        actor.as_ref().map(|u| u.user_id),
         serde_json::json!({}),
     )
     .await;
-    Ok(ok(serde_json::json!({"logged_out": true})))
+    Ok(with_cookies(
+        ok(serde_json::json!({"logged_out": true})),
+        session::cleared_cookies(&s.cfg),
+    ))
 }
 
 /// Revoke every active session for the current user (logout everywhere).
@@ -336,8 +405,9 @@ async fn logout_all(
         serde_json::json!({"sessions": revoked}),
     )
     .await;
-    Ok(ok(
-        serde_json::json!({"logged_out": true, "sessions_revoked": revoked}),
+    Ok(with_cookies(
+        ok(serde_json::json!({"logged_out": true, "sessions_revoked": revoked})),
+        session::cleared_cookies(&s.cfg),
     ))
 }
 

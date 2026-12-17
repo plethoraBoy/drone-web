@@ -12,7 +12,7 @@ use axum::{
     routing::any,
     Json, Router,
 };
-use platform_core::{decode_token, Config};
+use platform_core::{decode_token, session, Config};
 use std::{
     collections::HashMap,
     net::SocketAddr,
@@ -77,6 +77,7 @@ const PUBLIC: &[&str] = &[
     "/auth/login",
     "/auth/register",
     "/auth/refresh",
+    "/auth/logout",
     "/auth/api-key",
     "/health",
 ];
@@ -127,14 +128,36 @@ impl Gw {
     }
 }
 
-fn cors_layer() -> CorsLayer {
-    let origins: Vec<HeaderValue> = std::env::var("CORS_ALLOWED_ORIGINS")
+fn allowed_origins() -> Vec<String> {
+    std::env::var("CORS_ALLOWED_ORIGINS")
         .unwrap_or_else(|_| "http://localhost:3010,http://localhost:3000".into())
         .split(',')
-        .filter_map(|o| o.trim().parse().ok())
+        .map(|o| o.trim().trim_end_matches('/').to_string())
+        .filter(|o| !o.is_empty())
+        .collect()
+}
+
+/// Cookie-authenticated state changes must come from an allow-listed origin:
+/// SameSite=Strict already blocks cross-site sends, this is defence in depth.
+fn origin_allowed(headers: &HeaderMap) -> bool {
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(|o| o.trim_end_matches('/'));
+    match origin {
+        Some(o) => allowed_origins().iter().any(|a| a == o),
+        None => false,
+    }
+}
+
+fn cors_layer() -> CorsLayer {
+    let origins: Vec<HeaderValue> = allowed_origins()
+        .iter()
+        .filter_map(|o| o.parse().ok())
         .collect();
     CorsLayer::new()
         .allow_origin(AllowOrigin::list(origins))
+        .allow_credentials(true)
         .allow_methods([
             Method::GET,
             Method::POST,
@@ -152,6 +175,7 @@ fn cors_layer() -> CorsLayer {
             header::HeaderName::from_static("x-ingest-key"),
             header::HeaderName::from_static("x-correlation-id"),
             header::HeaderName::from_static("idempotency-key"),
+            header::HeaderName::from_static(session::SESSION_MODE_HEADER),
         ])
         .max_age(Duration::from_secs(600))
 }
@@ -191,13 +215,34 @@ async fn proxy(
     }
 
     let is_public = PUBLIC.contains(&path.as_str()) || path == "/health";
+    // Token the gateway validated, forwarded as a bearer header because every
+    // upstream service re-verifies the JWT signature itself.
+    let mut upstream_token: Option<String> = None;
+    // CSRF defence in depth on top of SameSite=Strict:
+    // - any state change carrying a session cookie needs an allow-listed Origin;
+    // - browser calls to public auth endpoints (login/register) are rejected
+    //   from foreign origins too (login CSRF), while non-browser clients that
+    //   send no Origin keep working.
+    let has_session_cookie = session::cookie(req.headers(), session::ACCESS_COOKIE).is_some()
+        || session::cookie(req.headers(), session::REFRESH_COOKIE).is_some();
+    let unsafe_method = !matches!(method, Method::GET | Method::HEAD | Method::OPTIONS);
+    if unsafe_method {
+        let origin_present = req.headers().contains_key(header::ORIGIN);
+        if (has_session_cookie || (is_public && origin_present)) && !origin_allowed(req.headers()) {
+            return (StatusCode::FORBIDDEN, Json(serde_json::json!({"error":{"code":"forbidden","message":"origin not allowed for browser request"}}))).into_response();
+        }
+    }
     let mut user_headers: Vec<(String, String)> = vec![];
     if !is_public {
-        let token = req
+        let bearer = req
             .headers()
             .get("authorization")
             .and_then(|v| v.to_str().ok())
-            .map(|v| v.strip_prefix("Bearer ").unwrap_or(v).trim().to_string());
+            .map(|v| v.strip_prefix("Bearer ").unwrap_or(v).trim().to_string())
+            .filter(|t| !t.is_empty());
+        // Browsers authenticate with the HttpOnly access cookie; API clients
+        // keep using bearer tokens.
+        let token = bearer.or_else(|| session::cookie(req.headers(), session::ACCESS_COOKIE));
         // allow device ingest key for telemetry POST
         let ingest_ok = req
             .headers()
@@ -205,17 +250,20 @@ async fn proxy(
             .map(|v| v.to_str().unwrap_or("") == gw.cfg.ingest_key)
             .unwrap_or(false);
         match token {
-            Some(t) if !t.is_empty() => match decode_token(&gw.cfg, &t) {
-                Ok(c) if c.typ == "access" => {
-                    user_headers = vec![
-                        ("x-user-id".into(), c.sub),
-                        ("x-organization-id".into(), c.org_id.clone()),
-                        ("x-user-role".into(), c.role),
-                        ("x-user-email".into(), c.email),
-                    ];
+            Some(t) => {
+                match decode_token(&gw.cfg, &t) {
+                    Ok(c) if c.typ == "access" => {
+                        user_headers = vec![
+                            ("x-user-id".into(), c.sub),
+                            ("x-organization-id".into(), c.org_id.clone()),
+                            ("x-user-role".into(), c.role),
+                            ("x-user-email".into(), c.email),
+                        ];
+                        upstream_token = Some(t);
+                    }
+                    _ => return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error":{"code":"unauthorized","message":"invalid or expired token"}}))).into_response(),
                 }
-                _ => return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error":{"code":"unauthorized","message":"invalid or expired token"}}))).into_response(),
-            },
+            }
             _ if ingest_ok => {}
             _ => return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error":{"code":"unauthorized","message":"authentication required"}}))).into_response(),
         }
@@ -265,12 +313,19 @@ async fn proxy(
                 | "expect"
         ) || name.starts_with("x-user-")
             || name.starts_with("x-internal")
+            || name == "authorization"
+            // Least privilege: only the auth service may see session cookies;
+            // every other service receives the validated bearer token instead.
+            || (name == "cookie" && !path.starts_with("/auth"))
         {
             continue;
         }
         if let Ok(s) = v.to_str() {
             rb = rb.header(name, s);
         }
+    }
+    if let Some(t) = &upstream_token {
+        rb = rb.header("authorization", format!("Bearer {t}"));
     }
     for (k, v) in &user_headers {
         rb = rb.header(k, v);
@@ -289,7 +344,12 @@ async fn proxy(
                 ) {
                     continue;
                 }
-                headers.insert(k.clone(), v.clone());
+                // Multiple Set-Cookie headers (access + refresh) must survive.
+                if k == header::SET_COOKIE {
+                    headers.append(k.clone(), v.clone());
+                } else {
+                    headers.insert(k.clone(), v.clone());
+                }
             }
             headers.insert(
                 "x-correlation-id",
