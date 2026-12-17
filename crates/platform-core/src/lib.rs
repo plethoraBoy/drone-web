@@ -1,0 +1,390 @@
+//! Shared building blocks for all platform services: configuration, errors,
+//! JWT auth, password hashing, audit logging, pagination and the standard
+//! JSON response envelope. Business logic lives in each service binary.
+
+use axum::{
+    extract::{FromRequestParts, Query},
+    http::{request::Parts, StatusCode},
+    response::{IntoResponse, Response},
+};
+pub use axum::Json;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+pub mod adapters;
+pub mod ardupilot;
+pub mod mavlink;
+pub mod pixhawk;
+pub mod seed;
+
+#[derive(Clone, Debug)]
+pub struct Config {
+    pub database_url: String,
+    pub redis_url: Option<String>,
+    pub jwt_secret: String,
+    pub port: u16,
+    pub service_name: String,
+    pub ingest_key: String,
+    pub seed_demo: bool,
+    pub media_dir: String,
+}
+
+impl Config {
+    pub fn from_env(service_name: &str, default_port: u16) -> Self {
+        Self {
+            database_url: std::env::var("DATABASE_URL")
+                .unwrap_or_else(|_| "postgres://drone:drone@localhost:5441/drone_ops".into()),
+            redis_url: std::env::var("REDIS_URL").ok(),
+            jwt_secret: std::env::var("JWT_SECRET")
+                .unwrap_or_else(|_| "dev-only-change-me-in-production".into()),
+            port: std::env::var("PORT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(default_port),
+            service_name: service_name.to_string(),
+            ingest_key: std::env::var("INGEST_KEY").unwrap_or_else(|_| "dev-ingest-key".into()),
+            seed_demo: std::env::var("SEED_DEMO").map(|v| v == "true").unwrap_or(false),
+            media_dir: std::env::var("MEDIA_DIR").unwrap_or_else(|_| "/data/media".into()),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub cfg: Arc<Config>,
+    pub pool: sqlx::PgPool,
+    pub redis: Option<redis::Client>,
+}
+
+impl AppState {
+    pub async fn new(cfg: Config) -> anyhow::Result<Self> {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(20)
+            .connect(&cfg.database_url)
+            .await?;
+        sqlx::migrate!("../../database/migrations").run(&pool).await?;
+        let redis = match &cfg.redis_url {
+            Some(u) => redis::Client::open(u.as_str()).ok(),
+            None => None,
+        };
+        Ok(Self { cfg: Arc::new(cfg), pool, redis })
+    }
+
+    pub async fn redis_set(&self, key: &str, value: &str, ttl_secs: u64) {
+        if let Some(c) = &self.redis {
+            if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
+                use redis::AsyncCommands;
+                let _ = conn.set_ex::<_, _, ()>(key, value, ttl_secs).await;
+            }
+        }
+    }
+
+    /// Push a binary payload onto a Redis list (used by the MAVLink command
+    /// bridge: mission-service LPUSHes frames, the vehicle bridge RPOPs them).
+    pub async fn redis_lpush(&self, key: &str, payload: &[u8]) -> bool {
+        if let Some(c) = &self.redis {
+            if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
+                let res: Result<i64, _> = redis::cmd("LPUSH").arg(key).arg(payload).query_async(&mut conn).await;
+                return res.is_ok();
+            }
+        }
+        false
+    }
+
+    pub async fn redis_exists(&self, key: &str) -> bool {
+        if let Some(c) = &self.redis {
+            if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
+                let res: Result<i64, _> = redis::cmd("EXISTS").arg(key).query_async(&mut conn).await;
+                return res.unwrap_or(0) > 0;
+            }
+        }
+        false
+    }
+
+    /// Read a string value from Redis (None when unset or Redis unavailable).
+    pub async fn redis_get(&self, key: &str) -> Option<String> {
+        if let Some(c) = &self.redis {
+            if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
+                let res: Result<Option<String>, _> = redis::cmd("GET").arg(key).query_async(&mut conn).await;
+                return res.ok().flatten();
+            }
+        }
+        None
+    }
+}
+
+pub fn init_tracing(service: &str) {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_span_events(tracing_subscriber::fmt::format::FmtSpan::NONE)
+        .init();
+    tracing::info!(service = service, "starting");
+}
+
+// ---------------------------------------------------------------- errors
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    #[error("unauthorized")]
+    Unauthorized,
+    #[error("forbidden")]
+    Forbidden,
+    #[error("not found")]
+    NotFound,
+    #[error("validation error: {0}")]
+    Validation(String),
+    #[error("conflict: {0}")]
+    Conflict(String),
+    #[error("service unavailable: {0}")]
+    Unavailable(String),
+    #[error("{0}")]
+    Internal(String),
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, code) = match &self {
+            ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized"),
+            ApiError::Forbidden => (StatusCode::FORBIDDEN, "forbidden"),
+            ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
+            ApiError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
+            ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
+            ApiError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+            ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+        };
+        let msg = self.to_string();
+        if status == StatusCode::INTERNAL_SERVER_ERROR {
+            tracing::error!(error = %msg, "internal error");
+        }
+        (status, Json(serde_json::json!({"error": {"code": code, "message": msg}}))).into_response()
+    }
+}
+
+pub type ApiResult<T> = Result<T, ApiError>;
+
+pub fn ok<T: Serialize>(data: T) -> Response {
+    Json(serde_json::json!({"data": data})).into_response()
+}
+pub fn created<T: Serialize>(data: T) -> Response {
+    (StatusCode::CREATED, Json(serde_json::json!({"data": data}))).into_response()
+}
+pub fn no_content() -> Response {
+    StatusCode::NO_CONTENT.into_response()
+}
+
+// ---------------------------------------------------------------- auth
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Claims {
+    pub sub: String,
+    pub email: String,
+    pub org_id: String,
+    pub role: String,
+    pub typ: String, // access | refresh
+    pub jti: String,
+    pub exp: usize,
+    pub iat: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct AuthUser {
+    pub user_id: uuid::Uuid,
+    pub email: String,
+    pub org_id: uuid::Uuid,
+    pub role: String,
+}
+
+pub fn issue_access(cfg: &Config, u: &AuthUser) -> String { sign(cfg, u, "access", 60 * 60 * 8) }
+pub fn issue_refresh(cfg: &Config, u: &AuthUser) -> String { sign(cfg, u, "refresh", 60 * 60 * 24 * 30) }
+
+fn sign(cfg: &Config, u: &AuthUser, typ: &str, ttl: usize) -> String {
+    let now = chrono::Utc::now().timestamp() as usize;
+    let claims = Claims {
+        sub: u.user_id.to_string(),
+        email: u.email.clone(),
+        org_id: u.org_id.to_string(),
+        role: u.role.clone(),
+        typ: typ.into(),
+        jti: uuid::Uuid::new_v4().to_string(),
+        exp: now + ttl,
+        iat: now,
+    };
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(cfg.jwt_secret.as_bytes()),
+    )
+    .unwrap_or_default()
+}
+
+pub fn decode_token(cfg: &Config, token: &str) -> ApiResult<Claims> {
+    jsonwebtoken::decode::<Claims>(
+        token,
+        &jsonwebtoken::DecodingKey::from_secret(cfg.jwt_secret.as_bytes()),
+        &jsonwebtoken::Validation::default(),
+    )
+    .map(|d| d.claims)
+    .map_err(|_| ApiError::Unauthorized)
+}
+
+impl FromRequestParts<AppState> for AuthUser {
+    type Rejection = ApiError;
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        // Gateway forwards identity headers after validating the JWT; services
+        // ALSO validate the bearer token themselves (defense in depth) unless
+        // trusted internal headers are present and no bearer token is sent.
+        if let Some(h) = parts.headers.get("authorization") {
+            if let Ok(v) = h.to_str() {
+                let token = v.strip_prefix("Bearer ").unwrap_or(v).trim();
+                let c = decode_token(&state.cfg, token)?;
+                if c.typ != "access" {
+                    return Err(ApiError::Unauthorized);
+                }
+                return Ok(AuthUser {
+                    user_id: uuid::Uuid::parse_str(&c.sub).map_err(|_| ApiError::Unauthorized)?,
+                    email: c.email,
+                    org_id: uuid::Uuid::parse_str(&c.org_id).map_err(|_| ApiError::Unauthorized)?,
+                    role: c.role,
+                });
+            }
+        }
+        if let (Some(uid), Some(org)) = (
+            parts.headers.get("x-user-id"),
+            parts.headers.get("x-organization-id"),
+        ) {
+            let role = parts
+                .headers
+                .get("x-user-role")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("operator")
+                .to_string();
+            return Ok(AuthUser {
+                user_id: uuid::Uuid::parse_str(uid.to_str().unwrap_or("")).map_err(|_| ApiError::Unauthorized)?,
+                email: parts.headers.get("x-user-email").and_then(|v| v.to_str().ok()).unwrap_or("").into(),
+                org_id: uuid::Uuid::parse_str(org.to_str().unwrap_or("")).map_err(|_| ApiError::Unauthorized)?,
+                role,
+            });
+        }
+        Err(ApiError::Unauthorized)
+    }
+}
+
+impl AuthUser {
+    pub fn require_roles(&self, roles: &[&str]) -> ApiResult<()> {
+        if self.role == "platform_super_admin" || roles.contains(&self.role.as_str()) {
+            Ok(())
+        } else {
+            Err(ApiError::Forbidden)
+        }
+    }
+}
+
+pub fn hash_password(pw: &str) -> ApiResult<String> {
+    use argon2::password_hash::{PasswordHasher, SaltString};
+    use argon2::Argon2;
+    let salt = SaltString::generate(&mut argon2::password_hash::rand_core::OsRng);
+    Argon2::default()
+        .hash_password(pw.as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(|e| ApiError::Internal(e.to_string()))
+}
+
+pub fn verify_password(pw: &str, hash: &str) -> bool {
+    use argon2::password_hash::PasswordVerifier;
+    use argon2::Argon2;
+    if let Ok(parsed) = argon2::password_hash::PasswordHash::new(hash) {
+        Argon2::default().verify_password(pw.as_bytes(), &parsed).is_ok()
+    } else {
+        false
+    }
+}
+
+pub async fn audit(
+    pool: &sqlx::PgPool,
+    user: Option<&AuthUser>,
+    action: &str,
+    entity_type: &str,
+    entity_id: Option<uuid::Uuid>,
+    detail: serde_json::Value,
+) {
+    let _ = sqlx::query(
+        "INSERT INTO audit_logs (organization_id, actor_id, actor_email, action, entity_type, entity_id, detail) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7)",
+    )
+    .bind(user.map(|u| u.org_id))
+    .bind(user.map(|u| u.user_id))
+    .bind(user.map(|u| u.email.clone()))
+    .bind(action)
+    .bind(entity_type)
+    .bind(entity_id)
+    .bind(detail)
+    .execute(pool)
+    .await;
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PageParams {
+    pub page: Option<i64>,
+    pub page_size: Option<i64>,
+    pub q: Option<String>,
+    pub status: Option<String>,
+}
+
+impl PageParams {
+    pub fn page(&self) -> i64 { self.page.unwrap_or(1).max(1) }
+    pub fn size(&self) -> i64 { self.page_size.unwrap_or(25).clamp(1, 200) }
+    pub fn offset(&self) -> i64 { (self.page() - 1) * self.size() }
+}
+
+pub fn paged<T: Serialize>(items: Vec<T>, total: i64, p: &PageParams) -> Response {
+    ok(serde_json::json!({
+        "items": items, "total": total, "page": p.page(), "page_size": p.size()
+    }))
+}
+
+pub async fn health(pool: &sqlx::PgPool) -> Response {
+    let db_ok = sqlx::query("SELECT 1").execute(pool).await.is_ok();
+    let status = if db_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
+    (status, Json(serde_json::json!({"status": if db_ok {"ok"} else {"degraded"}, "database": db_ok}))).into_response()
+}
+
+pub type QueryParams = Query<std::collections::HashMap<String, String>>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn password_roundtrip_and_rejection() {
+        let h = hash_password("correct horse battery staple").unwrap();
+        assert!(verify_password("correct horse battery staple", &h));
+        assert!(!verify_password("wrong password", &h));
+    }
+
+    #[test]
+    fn jwt_roundtrip_preserves_identity() {
+        let cfg = Config::from_env("test", 0);
+        let user = AuthUser {
+            user_id: uuid::Uuid::new_v4(),
+            email: "op@skyline.local".into(),
+            org_id: uuid::Uuid::new_v4(),
+            role: "operator".into(),
+        };
+        let token = issue_access(&cfg, &user);
+        let claims = decode_token(&cfg, &token).unwrap();
+        assert_eq!(claims.sub, user.user_id.to_string());
+        assert_eq!(claims.org_id, user.org_id.to_string());
+        assert_eq!(claims.role, "operator");
+        assert_eq!(claims.typ, "access");
+        assert!(decode_token(&cfg, "not-a-token").is_err());
+    }
+
+    #[test]
+    fn pagination_windows() {
+        let p = PageParams { page: Some(2), page_size: Some(25), q: None, status: None };
+        assert_eq!(p.offset(), 25);
+        let d = PageParams { page: None, page_size: None, q: None, status: None };
+        assert_eq!((d.page(), d.size()), (1, 25));
+    }
+}

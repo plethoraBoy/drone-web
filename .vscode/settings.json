@@ -1,0 +1,14 @@
+{
+  // Auto-forward listening ports from this machine to the VS Code client.
+  "remote.autoForwardPorts": true,
+  "remote.autoForwardPortsSource": "process",
+
+  // AeroOps stack: labels + behavior when each port starts listening.
+  "remote.portsAttributes": {
+    "3010": { "label": "AeroOps Frontend (GCS)", "onAutoForward": "openBrowserOnce" },
+    "8010": { "label": "AeroOps API Gateway", "onAutoForward": "notify" },
+    "8013": { "label": "Telemetry / MAVLink WebSocket", "onAutoForward": "notify" },
+    "5441": { "label": "PostgreSQL", "onAutoForward": "silent" },
+    "6381": { "label": "Redis", "onAutoForward": "silent" }
+  }
+}

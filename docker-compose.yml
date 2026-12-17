@@ -1,0 +1,178 @@
+name: drone-platform
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgres://drone:drone_dev_password@postgres:5432/drone_ops
+  REDIS_URL: redis://redis:6379
+  JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-in-production}
+  INGEST_KEY: ${INGEST_KEY:-dev-ingest-key}
+  SEED_DEMO: "${SEED_DEMO:-true}"
+  RUST_LOG: info
+
+x-service-build: &service-build
+  build:
+    context: .
+    dockerfile: Dockerfile.service
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: drone
+      POSTGRES_PASSWORD: drone_dev_password
+      POSTGRES_DB: drone_ops
+    ports:
+      - "5441:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U drone -d drone_ops"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6381:6379"
+    volumes:
+      - redisdata:/data
+    command: ["redis-server", "--appendonly", "yes"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 20
+
+  minio:
+    image: minio/minio:latest
+    profiles: ["storage"]
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin_dev
+    command: server /data --console-address ":9001"
+    ports:
+      - "9002:9000"
+      - "9003:9001"
+    volumes:
+      - miniodata:/data
+
+  auth-service:
+    <<: *service-build
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE: auth-service }
+    environment:
+      <<: *backend-env
+      PORT: "8011"
+    depends_on:
+      postgres: { condition: service_healthy }
+    expose: ["8011"]
+
+  fleet-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE: fleet-service }
+    environment:
+      <<: *backend-env
+      PORT: "8012"
+    depends_on:
+      postgres: { condition: service_healthy }
+    expose: ["8012"]
+
+  telemetry-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE: telemetry-service }
+    environment:
+      <<: *backend-env
+      PORT: "8013"
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    ports:
+      - "8013:8013"
+    expose: ["8013"]
+
+  mission-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE: mission-service }
+    environment:
+      <<: *backend-env
+      PORT: "8014"
+    depends_on:
+      postgres: { condition: service_healthy }
+    expose: ["8014"]
+
+  ops-service:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE: ops-service }
+    environment:
+      <<: *backend-env
+      PORT: "8015"
+      MEDIA_DIR: /data/media
+    volumes:
+      - mediadata:/data/media
+    depends_on:
+      postgres: { condition: service_healthy }
+    expose: ["8015"]
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.service
+      args: { SERVICE: gateway }
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-in-production}
+      INGEST_KEY: ${INGEST_KEY:-dev-ingest-key}
+      PORT: "8010"
+      AUTH_URL: http://auth-service:8011
+      FLEET_URL: http://fleet-service:8012
+      TELEMETRY_URL: http://telemetry-service:8013
+      MISSION_URL: http://mission-service:8014
+      OPS_URL: http://ops-service:8015
+    ports:
+      - "8010:8010"
+    depends_on: [auth-service, fleet-service, telemetry-service, mission-service, ops-service]
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8010/api/v1
+        NEXT_PUBLIC_WS_URL: ws://localhost:8013/ws/fleet
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8010/api/v1
+      NEXT_PUBLIC_WS_URL: ws://localhost:8013/ws/fleet
+    ports:
+      - "3010:3000"
+    depends_on: [gateway]
+
+  prometheus:
+    image: prom/prometheus:latest
+    profiles: ["monitoring"]
+    volumes:
+      - ./infrastructure/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:latest
+    profiles: ["monitoring"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin_dev
+    ports:
+      - "3001:3000"
+    depends_on: [prometheus]
+
+volumes:
+  pgdata:
+  redisdata:
+  miniodata:
+  mediadata:

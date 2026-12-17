@@ -1,0 +1,19 @@
+[package]
+name = "ops-service"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+platform-core = { path = "../../crates/platform-core" }
+tokio.workspace = true
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+anyhow.workspace = true
+
+reqwest.workspace = true
+
