@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -194,6 +194,9 @@ export function Shell({ children }: { children: ReactNode }) {
   };
   const toggleSheet = () => (sheetOpen ? closeSheet() : openSheet());
   const signOut = () => {
+    // Revoke the refresh session server-side before dropping local state.
+    const refreshToken = useAuthStore.getState().refreshToken;
+    if (refreshToken) api.logout(refreshToken).catch(() => {});
     clear();
     router.replace("/login");
   };

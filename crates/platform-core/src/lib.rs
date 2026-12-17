@@ -2,12 +2,12 @@
 //! JWT auth, password hashing, audit logging, pagination and the standard
 //! JSON response envelope. Business logic lives in each service binary.
 
+pub use axum::Json;
 use axum::{
     extract::{FromRequestParts, Query},
     http::{request::Parts, StatusCode},
     response::{IntoResponse, Response},
 };
-pub use axum::Json;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -27,6 +27,7 @@ pub struct Config {
     pub ingest_key: String,
     pub seed_demo: bool,
     pub media_dir: String,
+    pub app_env: String,
 }
 
 impl Config {
@@ -43,9 +44,40 @@ impl Config {
                 .unwrap_or(default_port),
             service_name: service_name.to_string(),
             ingest_key: std::env::var("INGEST_KEY").unwrap_or_else(|_| "dev-ingest-key".into()),
-            seed_demo: std::env::var("SEED_DEMO").map(|v| v == "true").unwrap_or(false),
+            seed_demo: std::env::var("SEED_DEMO")
+                .map(|v| v == "true")
+                .unwrap_or(false),
             media_dir: std::env::var("MEDIA_DIR").unwrap_or_else(|_| "/data/media".into()),
+            app_env: std::env::var("APP_ENV").unwrap_or_else(|_| "development".into()),
         }
+    }
+
+    pub fn is_production(&self) -> bool {
+        self.app_env.eq_ignore_ascii_case("production")
+    }
+
+    /// Refuse to boot with development defaults when APP_ENV=production.
+    pub fn assert_safe_for_env(&self) -> anyhow::Result<()> {
+        if !self.is_production() {
+            return Ok(());
+        }
+        if self.jwt_secret == "dev-only-change-me-in-production" || self.jwt_secret.len() < 32 {
+            anyhow::bail!(
+                "JWT_SECRET must be a random value of at least 32 characters in production"
+            );
+        }
+        if self.ingest_key == "dev-ingest-key" || self.ingest_key.len() < 16 {
+            anyhow::bail!(
+                "INGEST_KEY must be a random value of at least 16 characters in production"
+            );
+        }
+        if self.redis_url.is_none() {
+            anyhow::bail!("REDIS_URL is required in production");
+        }
+        if self.seed_demo {
+            anyhow::bail!("SEED_DEMO must be false in production");
+        }
+        Ok(())
     }
 }
 
@@ -58,25 +90,38 @@ pub struct AppState {
 
 impl AppState {
     pub async fn new(cfg: Config) -> anyhow::Result<Self> {
+        cfg.assert_safe_for_env()?;
         let pool = sqlx::postgres::PgPoolOptions::new()
             .max_connections(20)
             .connect(&cfg.database_url)
             .await?;
-        sqlx::migrate!("../../database/migrations").run(&pool).await?;
+        sqlx::migrate!("../../database/migrations")
+            .run(&pool)
+            .await?;
         let redis = match &cfg.redis_url {
             Some(u) => redis::Client::open(u.as_str()).ok(),
             None => None,
         };
-        Ok(Self { cfg: Arc::new(cfg), pool, redis })
+        Ok(Self {
+            cfg: Arc::new(cfg),
+            pool,
+            redis,
+        })
     }
 
     pub async fn redis_set(&self, key: &str, value: &str, ttl_secs: u64) {
+        let _ = self.redis_set_ex(key, value, ttl_secs).await;
+    }
+
+    /// SET key value EX ttl. Returns false when Redis is unavailable.
+    pub async fn redis_set_ex(&self, key: &str, value: &str, ttl_secs: u64) -> bool {
         if let Some(c) = &self.redis {
             if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
                 use redis::AsyncCommands;
-                let _ = conn.set_ex::<_, _, ()>(key, value, ttl_secs).await;
+                return conn.set_ex::<_, _, ()>(key, value, ttl_secs).await.is_ok();
             }
         }
+        false
     }
 
     /// Push a binary payload onto a Redis list (used by the MAVLink command
@@ -84,7 +129,11 @@ impl AppState {
     pub async fn redis_lpush(&self, key: &str, payload: &[u8]) -> bool {
         if let Some(c) = &self.redis {
             if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
-                let res: Result<i64, _> = redis::cmd("LPUSH").arg(key).arg(payload).query_async(&mut conn).await;
+                let res: Result<i64, _> = redis::cmd("LPUSH")
+                    .arg(key)
+                    .arg(payload)
+                    .query_async(&mut conn)
+                    .await;
                 return res.is_ok();
             }
         }
@@ -94,7 +143,8 @@ impl AppState {
     pub async fn redis_exists(&self, key: &str) -> bool {
         if let Some(c) = &self.redis {
             if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
-                let res: Result<i64, _> = redis::cmd("EXISTS").arg(key).query_async(&mut conn).await;
+                let res: Result<i64, _> =
+                    redis::cmd("EXISTS").arg(key).query_async(&mut conn).await;
                 return res.unwrap_or(0) > 0;
             }
         }
@@ -105,11 +155,56 @@ impl AppState {
     pub async fn redis_get(&self, key: &str) -> Option<String> {
         if let Some(c) = &self.redis {
             if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
-                let res: Result<Option<String>, _> = redis::cmd("GET").arg(key).query_async(&mut conn).await;
+                let res: Result<Option<String>, _> =
+                    redis::cmd("GET").arg(key).query_async(&mut conn).await;
                 return res.ok().flatten();
             }
         }
         None
+    }
+
+    /// Atomically read and delete a key (single-use tickets). Returns the value
+    /// that was stored, if any.
+    pub async fn redis_take(&self, key: &str) -> Option<String> {
+        if let Some(c) = &self.redis {
+            if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
+                let res: Result<Option<String>, _> =
+                    redis::cmd("GETDEL").arg(key).query_async(&mut conn).await;
+                return res.ok().flatten();
+            }
+        }
+        None
+    }
+
+    /// Increment a counter and set its TTL on first use (rate limiting).
+    /// Returns None when Redis is unavailable.
+    pub async fn redis_incr(&self, key: &str, ttl_secs: u64) -> Option<i64> {
+        if let Some(c) = &self.redis {
+            if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
+                let n: Result<i64, _> = redis::cmd("INCR").arg(key).query_async(&mut conn).await;
+                if let Ok(n) = n {
+                    if n == 1 {
+                        let _: Result<i64, _> = redis::cmd("EXPIRE")
+                            .arg(key)
+                            .arg(ttl_secs)
+                            .query_async(&mut conn)
+                            .await;
+                    }
+                    return Some(n);
+                }
+            }
+        }
+        None
+    }
+
+    pub async fn redis_del(&self, key: &str) -> bool {
+        if let Some(c) = &self.redis {
+            if let Ok(mut conn) = c.get_multiplexed_async_connection().await {
+                let n: Result<i64, _> = redis::cmd("DEL").arg(key).query_async(&mut conn).await;
+                return n.unwrap_or(0) > 0;
+            }
+        }
+        false
     }
 }
 
@@ -137,6 +232,8 @@ pub enum ApiError {
     Validation(String),
     #[error("conflict: {0}")]
     Conflict(String),
+    #[error("too many requests: {0}")]
+    TooManyRequests(String),
     #[error("service unavailable: {0}")]
     Unavailable(String),
     #[error("{0}")]
@@ -151,6 +248,7 @@ impl IntoResponse for ApiError {
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not_found"),
             ApiError::Validation(_) => (StatusCode::UNPROCESSABLE_ENTITY, "validation_error"),
             ApiError::Conflict(_) => (StatusCode::CONFLICT, "conflict"),
+            ApiError::TooManyRequests(_) => (StatusCode::TOO_MANY_REQUESTS, "rate_limited"),
             ApiError::Unavailable(_) => (StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
             ApiError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
         };
@@ -158,7 +256,11 @@ impl IntoResponse for ApiError {
         if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(error = %msg, "internal error");
         }
-        (status, Json(serde_json::json!({"error": {"code": code, "message": msg}}))).into_response()
+        (
+            status,
+            Json(serde_json::json!({"error": {"code": code, "message": msg}})),
+        )
+            .into_response()
     }
 }
 
@@ -195,8 +297,15 @@ pub struct AuthUser {
     pub role: String,
 }
 
-pub fn issue_access(cfg: &Config, u: &AuthUser) -> String { sign(cfg, u, "access", 60 * 60 * 8) }
-pub fn issue_refresh(cfg: &Config, u: &AuthUser) -> String { sign(cfg, u, "refresh", 60 * 60 * 24 * 30) }
+pub const ACCESS_TTL_SECS: usize = 60 * 60;
+pub const REFRESH_TTL_SECS: usize = 60 * 60 * 24 * 30;
+
+pub fn issue_access(cfg: &Config, u: &AuthUser) -> String {
+    sign(cfg, u, "access", ACCESS_TTL_SECS)
+}
+pub fn issue_refresh(cfg: &Config, u: &AuthUser) -> String {
+    sign(cfg, u, "refresh", REFRESH_TTL_SECS)
+}
 
 fn sign(cfg: &Config, u: &AuthUser, typ: &str, ttl: usize) -> String {
     let now = chrono::Utc::now().timestamp() as usize;
@@ -231,48 +340,35 @@ pub fn decode_token(cfg: &Config, token: &str) -> ApiResult<Claims> {
 impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
-        // Gateway forwards identity headers after validating the JWT; services
-        // ALSO validate the bearer token themselves (defense in depth) unless
-        // trusted internal headers are present and no bearer token is sent.
-        if let Some(h) = parts.headers.get("authorization") {
-            if let Ok(v) = h.to_str() {
-                let token = v.strip_prefix("Bearer ").unwrap_or(v).trim();
-                let c = decode_token(&state.cfg, token)?;
-                if c.typ != "access" {
-                    return Err(ApiError::Unauthorized);
-                }
-                return Ok(AuthUser {
-                    user_id: uuid::Uuid::parse_str(&c.sub).map_err(|_| ApiError::Unauthorized)?,
-                    email: c.email,
-                    org_id: uuid::Uuid::parse_str(&c.org_id).map_err(|_| ApiError::Unauthorized)?,
-                    role: c.role,
-                });
-            }
+        // Identity comes only from a signature-verified bearer token. Headers
+        // such as x-user-id are never trusted: a client could forge them and
+        // several services are reachable without the gateway in front.
+        let h = parts
+            .headers
+            .get("authorization")
+            .ok_or(ApiError::Unauthorized)?;
+        let v = h.to_str().map_err(|_| ApiError::Unauthorized)?;
+        let token = v.strip_prefix("Bearer ").unwrap_or(v).trim();
+        let c = decode_token(&state.cfg, token)?;
+        if c.typ != "access" {
+            return Err(ApiError::Unauthorized);
         }
-        if let (Some(uid), Some(org)) = (
-            parts.headers.get("x-user-id"),
-            parts.headers.get("x-organization-id"),
-        ) {
-            let role = parts
-                .headers
-                .get("x-user-role")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("operator")
-                .to_string();
-            return Ok(AuthUser {
-                user_id: uuid::Uuid::parse_str(uid.to_str().unwrap_or("")).map_err(|_| ApiError::Unauthorized)?,
-                email: parts.headers.get("x-user-email").and_then(|v| v.to_str().ok()).unwrap_or("").into(),
-                org_id: uuid::Uuid::parse_str(org.to_str().unwrap_or("")).map_err(|_| ApiError::Unauthorized)?,
-                role,
-            });
-        }
-        Err(ApiError::Unauthorized)
+        Ok(AuthUser {
+            user_id: uuid::Uuid::parse_str(&c.sub).map_err(|_| ApiError::Unauthorized)?,
+            email: c.email,
+            org_id: uuid::Uuid::parse_str(&c.org_id).map_err(|_| ApiError::Unauthorized)?,
+            role: c.role,
+        })
     }
 }
 
 impl AuthUser {
+    pub fn is_platform_admin(&self) -> bool {
+        self.role == "platform_super_admin"
+    }
+
     pub fn require_roles(&self, roles: &[&str]) -> ApiResult<()> {
-        if self.role == "platform_super_admin" || roles.contains(&self.role.as_str()) {
+        if self.is_platform_admin() || roles.contains(&self.role.as_str()) {
             Ok(())
         } else {
             Err(ApiError::Forbidden)
@@ -294,7 +390,9 @@ pub fn verify_password(pw: &str, hash: &str) -> bool {
     use argon2::password_hash::PasswordVerifier;
     use argon2::Argon2;
     if let Ok(parsed) = argon2::password_hash::PasswordHash::new(hash) {
-        Argon2::default().verify_password(pw.as_bytes(), &parsed).is_ok()
+        Argon2::default()
+            .verify_password(pw.as_bytes(), &parsed)
+            .is_ok()
     } else {
         false
     }
@@ -332,9 +430,15 @@ pub struct PageParams {
 }
 
 impl PageParams {
-    pub fn page(&self) -> i64 { self.page.unwrap_or(1).max(1) }
-    pub fn size(&self) -> i64 { self.page_size.unwrap_or(25).clamp(1, 200) }
-    pub fn offset(&self) -> i64 { (self.page() - 1) * self.size() }
+    pub fn page(&self) -> i64 {
+        self.page.unwrap_or(1).max(1)
+    }
+    pub fn size(&self) -> i64 {
+        self.page_size.unwrap_or(25).clamp(1, 200)
+    }
+    pub fn offset(&self) -> i64 {
+        (self.page() - 1) * self.size()
+    }
 }
 
 pub fn paged<T: Serialize>(items: Vec<T>, total: i64, p: &PageParams) -> Response {
@@ -345,8 +449,16 @@ pub fn paged<T: Serialize>(items: Vec<T>, total: i64, p: &PageParams) -> Respons
 
 pub async fn health(pool: &sqlx::PgPool) -> Response {
     let db_ok = sqlx::query("SELECT 1").execute(pool).await.is_ok();
-    let status = if db_ok { StatusCode::OK } else { StatusCode::SERVICE_UNAVAILABLE };
-    (status, Json(serde_json::json!({"status": if db_ok {"ok"} else {"degraded"}, "database": db_ok}))).into_response()
+    let status = if db_ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        status,
+        Json(serde_json::json!({"status": if db_ok {"ok"} else {"degraded"}, "database": db_ok})),
+    )
+        .into_response()
 }
 
 pub type QueryParams = Query<std::collections::HashMap<String, String>>;
@@ -382,9 +494,19 @@ mod tests {
 
     #[test]
     fn pagination_windows() {
-        let p = PageParams { page: Some(2), page_size: Some(25), q: None, status: None };
+        let p = PageParams {
+            page: Some(2),
+            page_size: Some(25),
+            q: None,
+            status: None,
+        };
         assert_eq!(p.offset(), 25);
-        let d = PageParams { page: None, page_size: None, q: None, status: None };
+        let d = PageParams {
+            page: None,
+            page_size: None,
+            q: None,
+            status: None,
+        };
         assert_eq!((d.page(), d.size()), (1, 25));
     }
 }

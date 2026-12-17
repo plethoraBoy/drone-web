@@ -12,20 +12,29 @@ use serde::{Deserialize, Serialize};
 
 /// Vehicle types supported by ArduPilot firmware.
 pub const VEHICLES: &[&str] = &[
-    "Copter", "Plane", "Rover", "Sub", "Boat", "AntennaTracker", "Blimp", "Helicopter", "QuadPlane", "Tailsitter",
+    "Copter",
+    "Plane",
+    "Rover",
+    "Sub",
+    "Boat",
+    "AntennaTracker",
+    "Blimp",
+    "Helicopter",
+    "QuadPlane",
+    "Tailsitter",
 ];
 
 /// Map a MAVLink MAV_TYPE to an ArduPilot vehicle type.
 pub fn vehicle_for_mav_type(mav_type: u8) -> &'static str {
     match mav_type {
-        1 | 16 => "Plane",                       // fixed-wing, flapping-wing
+        1 | 16 => "Plane", // fixed-wing, flapping-wing
         4 => "Helicopter",
         5 => "AntennaTracker",
-        7 => "Blimp",                            // airship
-        10 => "Rover",                           // ground rover
-        11 => "Boat",                            // surface boat
+        7 => "Blimp",  // airship
+        10 => "Rover", // ground rover
+        11 => "Boat",  // surface boat
         12 => "Sub",
-        19 | 20 | 21 => "QuadPlane",             // VTOL duo/quad/tilt-rotor
+        19 | 20 | 21 => "QuadPlane", // VTOL duo/quad/tilt-rotor
         2 | 3 | 13 | 14 | 15 | 29 | 35 | 43 => "Copter",
         _ => "Unknown",
     }
@@ -49,10 +58,16 @@ pub fn parse_profile(hardware: &serde_json::Value) -> Option<ArdupilotProfile> {
 
 /// Validate a `hardware.ardupilot` object (operator-supplied).
 pub fn validate_profile(raw: &serde_json::Value) -> Result<ArdupilotProfile, String> {
-    let profile: ArdupilotProfile =
-        serde_json::from_value(raw.clone()).map_err(|e| format!("invalid ardupilot profile: {e}"))?;
-    if !profile.vehicle.is_empty() && profile.vehicle != "Unknown" && !VEHICLES.contains(&profile.vehicle.as_str()) {
-        return Err(format!("ardupilot.vehicle must be one of {}", VEHICLES.join(", ")));
+    let profile: ArdupilotProfile = serde_json::from_value(raw.clone())
+        .map_err(|e| format!("invalid ardupilot profile: {e}"))?;
+    if !profile.vehicle.is_empty()
+        && profile.vehicle != "Unknown"
+        && !VEHICLES.contains(&profile.vehicle.as_str())
+    {
+        return Err(format!(
+            "ardupilot.vehicle must be one of {}",
+            VEHICLES.join(", ")
+        ));
     }
     Ok(profile)
 }
@@ -67,13 +82,19 @@ pub fn payload_presence(hardware: &serde_json::Value) -> (bool, bool, bool, bool
     let has_kind = |kind: &str| {
         ap["payload_bus"]["devices"]
             .as_array()
-            .map(|ds| ds.iter().any(|d| d.get("kind").and_then(|v| v.as_str()) == Some(kind)))
+            .map(|ds| {
+                ds.iter()
+                    .any(|d| d.get("kind").and_then(|v| v.as_str()) == Some(kind))
+            })
             .unwrap_or(false)
     };
     let hot = ap["payload_bus"]["hot_swap"].as_bool().unwrap_or(false)
         || ap["payload_bus"]["devices"]
             .as_array()
-            .map(|ds| ds.iter().any(|d| d.get("hot_swap").and_then(|v| v.as_bool()) == Some(true)))
+            .map(|ds| {
+                ds.iter()
+                    .any(|d| d.get("hot_swap").and_then(|v| v.as_bool()) == Some(true))
+            })
             .unwrap_or(false);
     (
         has_kind("camera"),

@@ -26,14 +26,38 @@ pub struct Capabilities {
 
 impl Capabilities {
     pub fn simulation() -> Self {
-        Self { telemetry: true, position: true, arm_disarm: true, takeoff_land: true,
-               return_to_home: true, mission_commands: true, mission_upload: true, camera_control: true,
-               gimbal_control: true, actuator_control: true, smart_battery: true, payload_hot_swap: true, flight_logs: true }
+        Self {
+            telemetry: true,
+            position: true,
+            arm_disarm: true,
+            takeoff_land: true,
+            return_to_home: true,
+            mission_commands: true,
+            mission_upload: true,
+            camera_control: true,
+            gimbal_control: true,
+            actuator_control: true,
+            smart_battery: true,
+            payload_hot_swap: true,
+            flight_logs: true,
+        }
     }
     pub fn manual() -> Self {
-        Self { telemetry: false, position: false, arm_disarm: false, takeoff_land: false,
-               return_to_home: false, mission_commands: false, mission_upload: false, camera_control: false,
-               gimbal_control: false, actuator_control: false, smart_battery: false, payload_hot_swap: false, flight_logs: false }
+        Self {
+            telemetry: false,
+            position: false,
+            arm_disarm: false,
+            takeoff_land: false,
+            return_to_home: false,
+            mission_commands: false,
+            mission_upload: false,
+            camera_control: false,
+            gimbal_control: false,
+            actuator_control: false,
+            smart_battery: false,
+            payload_hot_swap: false,
+            flight_logs: false,
+        }
     }
 }
 
@@ -46,10 +70,18 @@ pub trait DroneAdapter: Send + Sync {
 
 pub struct SimulationAdapter;
 impl DroneAdapter for SimulationAdapter {
-    fn name(&self) -> &str { "Simulation Adapter" }
-    fn protocol(&self) -> &str { "simulation" }
-    fn is_connected(&self) -> bool { true } // synthetic feed produced by telemetry-service worker
-    fn capabilities(&self) -> Capabilities { Capabilities::simulation() }
+    fn name(&self) -> &str {
+        "Simulation Adapter"
+    }
+    fn protocol(&self) -> &str {
+        "simulation"
+    }
+    fn is_connected(&self) -> bool {
+        true
+    } // synthetic feed produced by telemetry-service worker
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::simulation()
+    }
 }
 
 /// MAVLink-compatible adapter (covers PX4 + ArduPilot transports).
@@ -61,22 +93,46 @@ pub struct MavlinkAdapter {
     pub connected: bool,
 }
 impl MavlinkAdapter {
-    pub fn new(endpoint: Option<String>) -> Self { Self { endpoint, connected: false } }
+    pub fn new(endpoint: Option<String>) -> Self {
+        Self {
+            endpoint,
+            connected: false,
+        }
+    }
 }
 impl DroneAdapter for MavlinkAdapter {
-    fn name(&self) -> &str { "MAVLink Adapter (PX4 / ArduPilot)" }
-    fn protocol(&self) -> &str { "mavlink2/udp" }
-    fn is_connected(&self) -> bool { self.connected }
+    fn name(&self) -> &str {
+        "MAVLink Adapter (PX4 / ArduPilot)"
+    }
+    fn protocol(&self) -> &str {
+        "mavlink2/udp"
+    }
+    fn is_connected(&self) -> bool {
+        self.connected
+    }
     fn capabilities(&self) -> Capabilities {
         if self.endpoint.is_some() {
             // FMU link + mission upload are proven by the MAVLink bridge; payload
             // devices and smart-battery support depend on the declared Pixhawk
             // profile (fleet-service), so they stay off here until declared.
-            Capabilities { telemetry: true, position: true, arm_disarm: true, takeoff_land: true,
-                           return_to_home: true, mission_commands: true, mission_upload: true,
-                           camera_control: false, gimbal_control: false, actuator_control: false,
-                           smart_battery: false, payload_hot_swap: false, flight_logs: true }
-        } else { Capabilities::manual() }
+            Capabilities {
+                telemetry: true,
+                position: true,
+                arm_disarm: true,
+                takeoff_land: true,
+                return_to_home: true,
+                mission_commands: true,
+                mission_upload: true,
+                camera_control: false,
+                gimbal_control: false,
+                actuator_control: false,
+                smart_battery: false,
+                payload_hot_swap: false,
+                flight_logs: true,
+            }
+        } else {
+            Capabilities::manual()
+        }
     }
 }
 

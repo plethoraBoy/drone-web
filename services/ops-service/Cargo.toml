@@ -15,5 +15,3 @@ chrono.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
 
-reqwest.workspace = true
-
