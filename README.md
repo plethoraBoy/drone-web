@@ -57,9 +57,15 @@ deployment, local development and testing.
 
 ## Verification performed
 
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets`, `cargo test --workspace` (46 tests: MAVLink codec, Pixhawk/ArduPilot profiles, auth policy, mission validation, pagination/JWT/passwords).
 - `docker compose build` for all services; frontend `next build` passes (18 routes).
-- End-to-end API tests (29 checks): login/refresh, authz, tenant isolation, telemetry
-  ingest + duplicate rejection, alert raise/ack/resolve, physical command rejection,
-  mission create→validate→submit→approve→execute, simulated command lifecycle to
-  COMPLETED, idempotency, media upload/download, API keys, audit logs.
-- WebSocket `/ws/fleet` verified delivering org-filtered telemetry events.
+- API integration suite `node scripts/integration.mjs` (17 checks against the running stack): login, registration restrictions, refresh-token rotation and reuse detection, RBAC escalation rejection, tenant isolation, forged identity-header rejection, WebSocket tickets, simulated command lifecycle to COMPLETED.
+- WebSocket `/ws/fleet` verified delivering org-filtered telemetry events (single-use ticket auth; the access token never appears in a URL).
+- CI (`.github/workflows/ci.yml`) runs the Rust and frontend checks plus the compose-backed API suite.
+
+## Security posture
+
+- Public registration always creates a `viewer`; roles and organizations are assigned only through authorized, audited admin workflows. Platform administrators are bootstrapped from `BOOTSTRAP_ADMIN_EMAIL`/`BOOTSTRAP_ADMIN_PASSWORD`.
+- Refresh tokens are single-use (rotation + reuse detection revokes the session family); `/auth/logout-all` revokes every session.
+- Services trust only signature-verified bearer tokens; the gateway never forwards client-supplied identity headers and rate-limits on the real peer IP.
+- `APP_ENV=production` refuses to boot with development secrets, demo seeding, or no Redis.

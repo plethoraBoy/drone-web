@@ -3,7 +3,7 @@
 
 use axum::{
     extract::{Path, Query, State},
-    routing::get,
+    routing::{get, post},
     Router,
 };
 use platform_core::*;
@@ -313,6 +313,42 @@ async fn archive(
     Ok(no_content())
 }
 
+/// Bring an archived drone back into the active fleet. Archived rows are
+/// invisible to every other endpoint, so this is the only way back.
+async fn restore(
+    State(s): State<AppState>,
+    user: AuthUser,
+    Path(id): Path<uuid::Uuid>,
+) -> ApiResult<axum::response::Response> {
+    user.require_roles(&["organization_admin", "fleet_manager"])?;
+    let res = sqlx::query(
+        "UPDATE drones SET archived_at=NULL, status='OFFLINE', updated_at=now() WHERE id=$1 AND organization_id=$2 AND archived_at IS NOT NULL",
+    )
+    .bind(id)
+    .bind(user.org_id)
+    .execute(&s.pool)
+    .await
+    .map_err(|e| ApiError::Internal(e.to_string()))?;
+    if res.rows_affected() == 0 {
+        return Err(ApiError::NotFound);
+    }
+    sqlx::query("INSERT INTO drone_status_history (drone_id,status,detail) VALUES ($1,'OFFLINE','restored from archive')")
+        .bind(id)
+        .execute(&s.pool)
+        .await
+        .ok();
+    audit(
+        &s.pool,
+        Some(&user),
+        "drone.restore",
+        "drone",
+        Some(id),
+        serde_json::json!({}),
+    )
+    .await;
+    Ok(ok(org_drone(&s, &user, id).await?))
+}
+
 async fn capabilities(
     State(s): State<AppState>,
     user: AuthUser,
@@ -500,6 +536,7 @@ async fn main() -> anyhow::Result<()> {
         )
         .route("/drones", get(list).post(create))
         .route("/drones/{id}", get(get_one).patch(patch).delete(archive))
+        .route("/drones/{id}/restore", post(restore))
         .route("/drones/{id}/capabilities", get(capabilities))
         .route("/drones/{id}/health", get(health_of))
         .route("/drones/{id}/history", get(history))
