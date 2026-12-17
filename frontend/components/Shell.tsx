@@ -506,6 +506,18 @@ export function Shell({ children }: { children: ReactNode }) {
                 </div>
               ))}
 
+              <button
+                onClick={async () => {
+                  try { await api.logoutAll(); } catch { /* best effort */ }
+                  clear();
+                  router.replace("/login");
+                }}
+                className="mb-3 flex w-full items-center justify-center gap-2 rounded-2xl border py-2.5 text-[11px] font-medium transition hover:brightness-110"
+                style={{ borderColor: "var(--line)", background: "var(--inset)", color: "var(--text-2)" }}
+              >
+                <LogOut className="h-3.5 w-3.5" /> Sign out of all devices
+              </button>
+
               <div className="mt-1 flex items-center justify-between gap-2 border-t pt-3" style={{ borderColor: "var(--line)" }}>
                 <div className="flex min-w-0 items-center gap-2">
                   <div
