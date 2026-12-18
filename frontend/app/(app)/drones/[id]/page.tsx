@@ -7,7 +7,7 @@ import {
   ArrowLeft, BatteryFull, Gauge, HeartPulse, Cpu, Plane, ChevronRight, Clock, Camera, MapPin, Navigation, Activity, Satellite, Plus, Video, Move3d, Cog,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { Panel, StatusBadge, SimBadge, BatteryBar, Loading, ErrorState, Empty, fmtAge, fmtDate, num, Field, inputCls, PrimaryBtn, GhostBtn } from "@/components/ui";
+import { Panel, StatusBadge, SimBadge, BatteryBar, Loading, ErrorState, Empty, fmtAge, fmtDate, num, Field, inputCls, PrimaryBtn, GhostBtn, MapChip } from "@/components/ui";
 import FleetMap from "@/components/FleetMap";
 import { LineChart, Spark } from "@/components/Charts";
 import { DroneGlyph } from "@/components/Airframe";
@@ -205,7 +205,7 @@ export default function DroneDetailPage({ params }: { params: Promise<{ id: stri
             onClick={() => setTab(t)}
             className="whitespace-nowrap rounded-[8px] px-3 py-1.5 text-[11px] font-medium uppercase tracking-[0.08em] transition"
             style={tab === t
-              ? { background: "linear-gradient(180deg,#ff9a3d 0%,#e85f05 100%)", color: "#fff", boxShadow: "0 4px 14px -4px rgba(255,125,31,0.55)" }
+              ? { background: "var(--accent-fill)", color: "var(--on-accent)", boxShadow: "0 4px 14px -4px rgba(255,125,31,0.45)" }
               : { color: "var(--text-2)" }}
           >
             {t}
@@ -295,18 +295,18 @@ export default function DroneDetailPage({ params }: { params: Promise<{ id: stri
               <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-[#050808]/85 to-transparent" />
 
               <div className="pointer-events-none absolute left-4 top-4 z-10 flex items-center gap-2">
-                <span className="pill pill-mint"><span className="pill-dot pulse-dot" style={{ background: "currentColor" }} /> Live Track</span>
-                {d.integration_type === "SIMULATION" && <span className="pill pill-orange">SIM</span>}
+                <span className="pill pill-mint pill-overlay"><span className="pill-dot pulse-dot" style={{ background: "currentColor" }} /> Live Track</span>
+                {d.integration_type === "SIMULATION" && <span className="pill pill-orange pill-overlay">SIM</span>}
               </div>
-              <div className="pointer-events-none absolute bottom-4 left-4 z-10 flex items-center gap-2 rounded-[10px] border px-3 py-2 backdrop-blur-md" style={{ background: "color-mix(in srgb, #0a0f0f 78%, transparent)", borderColor: "rgba(255,255,255,0.1)" }}>
-                <Navigation className="h-3.5 w-3.5" style={{ color: "var(--mint)" }} />
-                <span className="text-[10px] font-semibold uppercase tracking-[0.14em]" style={{ color: "#e9eeee" }}>
+              <MapChip className="pointer-events-none absolute bottom-4 left-4 z-10">
+                <Navigation className="h-3.5 w-3.5" style={{ color: "#dcffe6" }} />
+                <span className="font-semibold uppercase tracking-[0.14em]">
                   {d.flight_mode ?? d.status.replaceAll("_", " ")} · {coord}
                 </span>
-              </div>
-              <div className="pointer-events-none absolute bottom-4 right-4 z-10 rounded-[10px] border px-3 py-2 text-[10px] uppercase tracking-[0.12em] backdrop-blur-md" style={{ background: "color-mix(in srgb, #0a0f0f 78%, transparent)", borderColor: "rgba(255,255,255,0.1)", color: "#e9eeee" }}>
+              </MapChip>
+              <MapChip className="pointer-events-none absolute bottom-4 right-4 z-10 uppercase tracking-[0.12em]">
                 {pctOrDash(d.battery_pct)} battery · {d.integration_type.replaceAll("_", " ")}
-              </div>
+              </MapChip>
             </section>
 
             {/* Right: Mission Feed */}
@@ -773,7 +773,7 @@ export default function DroneDetailPage({ params }: { params: Promise<{ id: stri
           <h4 className="micro mb-2">Supported capabilities</h4>
           <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {Object.entries(d.capabilities).map(([k, v]) => (
-              <div key={k} className="rounded-[10px] border px-3 py-2.5 text-sm" style={v ? { background: "color-mix(in srgb, var(--mint) 10%, transparent)", borderColor: "color-mix(in srgb, var(--mint) 28%, transparent)", color: "var(--mint)" } : { background: "var(--inset)", borderColor: "var(--line)", color: "var(--text-3)" }}>
+              <div key={k} className="rounded-[10px] border px-3 py-2.5 text-sm" style={v ? { background: "color-mix(in srgb, var(--mint) 3%, transparent)", borderColor: "color-mix(in srgb, var(--mint) 28%, transparent)", color: "var(--mint)" } : { background: "var(--inset)", borderColor: "var(--line)", color: "var(--text-3)" }}>
                 {k.replaceAll("_", " ")} — {v ? "Supported" : "Not supported"}
               </div>
             ))}

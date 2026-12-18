@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Wrench, Plus, CalendarClock, BatteryCharging } from "lucide-react";
 import { api } from "@/lib/api";
-import { Panel, StatusBadge, Loading, ErrorState, Empty, PrimaryBtn, Field, inputCls } from "@/components/ui";
+import { Panel, StatusBadge, Loading, ErrorState, Empty, PrimaryBtn, Field, inputCls, PageHeader, TableHead, InsetRow } from "@/components/ui";
 
 export default function MaintenancePage() {
   const qc = useQueryClient();
@@ -31,10 +31,7 @@ export default function MaintenancePage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><Wrench className="h-6 w-6 text-orange-400" /> Maintenance</h1>
-        <p className="text-sm text-zinc-400">Service records, inspections, firmware updates, component and battery history.</p>
-      </div>
+      <PageHeader icon={Wrench} title="Maintenance" subtitle="Service records, inspections, firmware updates, component and battery history." />
 
       <div className="grid gap-4 xl:grid-cols-3">
         <Panel title="New Maintenance Record" icon={<Plus className="h-4 w-4 text-emerald-400" />}>
@@ -62,10 +59,10 @@ export default function MaintenancePage() {
         <Panel title="Scheduled Maintenance" icon={<CalendarClock className="h-4 w-4 text-amber-400" />}>
           <ul className="space-y-2">
             {data.schedules.map((s, i) => (
-              <li key={i} className="rounded-xl bg-black/30 px-3 py-2.5 text-sm">
+              <InsetRow as="li" key={i} variant="card">
                 <span className="font-medium">{String(s.title)}</span>
                 <span className="block text-[11px] text-zinc-500">{String(s.drone_name)} · every {String(s.interval_days)} days · next due {String(s.next_due_date)}</span>
-              </li>
+              </InsetRow>
             ))}
             {!data.schedules.length && <Empty label="No schedules configured." />}
           </ul>
@@ -74,12 +71,12 @@ export default function MaintenancePage() {
         <Panel title="Battery Records" icon={<BatteryCharging className="h-4 w-4 text-sky-400" />}>
           <ul className="space-y-2">
             {data.batteries.map((b, i) => (
-              <li key={i} className="rounded-xl bg-black/30 px-3 py-2.5 text-sm">
+              <InsetRow as="li" key={i} variant="card">
                 <span className="font-medium">{String(b.drone_name)}</span>
                 <span className="block text-[11px] text-zinc-500">
                   SN {String(b.battery_serial || "—")} · {String(b.cycles)} cycles · health {b.health_pct !== null && b.health_pct !== undefined ? `${String(b.health_pct)}%` : "—"}
                 </span>
-              </li>
+              </InsetRow>
             ))}
             {!data.batteries.length && <Empty label="No battery service records yet." />}
           </ul>
@@ -90,9 +87,9 @@ export default function MaintenancePage() {
         {data.items.length ? (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="border-b border-white/10 bg-white/[0.02] text-[11px] uppercase tracking-wider text-zinc-500">
+              <TableHead>
                 <tr>{["Date", "Drone", "Type", "Title", "By", "Next due", "Status"].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}</tr>
-              </thead>
+              </TableHead>
               <tbody>
                 {data.items.map((m) => (
                   <tr key={m.id as string} className="border-b border-white/5">

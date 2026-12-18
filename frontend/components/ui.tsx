@@ -1,7 +1,105 @@
 "use client";
 
 import { ReactNode } from "react";
-import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import { AlertTriangle, Loader2, Moon, Radar, RefreshCw, Sun } from "lucide-react";
+import { useThemeStore } from "@/stores/theme";
+
+/* ── Shared page + layout primitives ─────────────────────────────────── */
+
+export function PageHeader({ icon: Icon, title, subtitle, actions }: { icon?: React.ElementType; title: string; subtitle?: string; actions?: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+          {Icon && <Icon className="h-6 w-6 text-orange-400" />}
+          {title}
+        </h1>
+        {subtitle && <p className="text-sm text-zinc-400">{subtitle}</p>}
+      </div>
+      {actions}
+    </div>
+  );
+}
+
+export function ThemeToggle({ className = "", tone = "var(--text-2)" }: { className?: string; tone?: string }) {
+  const theme = useThemeStore((s) => s.theme);
+  const toggle = useThemeStore((s) => s.toggle);
+  return (
+    <button
+      onClick={toggle}
+      aria-label="Toggle theme"
+      title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+      className={`flex h-9 w-9 items-center justify-center rounded-[9px] border transition hover:brightness-110 ${className}`}
+      style={{ background: "var(--inset)", borderColor: "var(--line-strong)", color: tone }}
+    >
+      {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+    </button>
+  );
+}
+
+export function Segmented<T extends string>({ options, value, onChange, labels, ariaLabel, size = "md", surface = "inset" }: {
+  options: readonly T[];
+  value: T;
+  onChange: (v: T) => void;
+  labels?: Partial<Record<T, string>>;
+  ariaLabel?: string;
+  size?: "sm" | "md";
+  surface?: "inset" | "solid";
+}) {
+  return (
+    <div className="flex items-center gap-1 rounded-[10px] border p-1" style={{ borderColor: "var(--line-strong)", background: surface === "solid" ? "var(--panel-solid)" : "var(--inset)" }} role="group" aria-label={ariaLabel}>
+      {options.map((o) => (
+        <button
+          key={o}
+          onClick={() => onChange(o)}
+          className={`rounded-[7px] font-semibold uppercase tracking-[0.1em] transition ${size === "sm" ? "px-2 py-0.5 text-[9px]" : "px-2.5 py-1 text-[9px]"}`}
+          style={value === o ? { background: "var(--accent-fill)", color: "var(--on-accent)" } : { color: "var(--text-2)" }}
+        >
+          {labels?.[o] ?? o}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function TableHead({ sticky = false, children }: { sticky?: boolean; children: ReactNode }) {
+  return (
+    <thead className={sticky
+      ? "sticky top-0 bg-[color:var(--inset)] text-zinc-500"
+      : "border-b border-white/10 bg-white/[0.02] text-[11px] uppercase tracking-wider text-zinc-500"}>
+      {children}
+    </thead>
+  );
+}
+
+export function Tile({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <div className={`rounded-2xl border border-white/10 bg-white/[0.04] p-4 ${className}`}>{children}</div>;
+}
+
+export function InsetRow({ children, className = "", variant = "row", as: Tag = "div" }: { children: ReactNode; className?: string; variant?: "row" | "card"; as?: React.ElementType }) {
+  return <Tag className={`bg-black/30 ${variant === "card" ? "rounded-xl px-3 py-2.5 text-sm" : "rounded-lg px-3 py-2"} ${className}`}>{children}</Tag>;
+}
+
+export function KVRow({ label, value }: { label: ReactNode; value: ReactNode }) {
+  return (
+    <div className="flex justify-between rounded-lg bg-black/30 px-3 py-2">
+      <span className="text-zinc-400">{label}</span>
+      <span className="font-medium">{value}</span>
+    </div>
+  );
+}
+
+export function MapChip({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return (
+    <span
+      className={`flex items-center gap-2 rounded-[8px] border px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-[0.1em] backdrop-blur-md ${className}`}
+      style={{ background: "rgba(4,6,6,0.94)", borderColor: "rgba(255,255,255,0.2)", color: "#ffffff" }}
+    >
+      {children}
+    </span>
+  );
+}
+
 
 export function Panel({ title, icon, right, children, className = "" }: { title?: string; icon?: ReactNode; right?: ReactNode; children: ReactNode; className?: string }) {
   return (
@@ -105,7 +203,14 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
 }
 
 export function Empty({ label }: { label: string }) {
-  return <p className="py-6 text-center text-sm text-zinc-500">{label}</p>;
+  return (
+    <div className="flex flex-col items-center gap-2.5 py-10 text-center">
+      <span className="flex h-9 w-9 items-center justify-center rounded-full border" style={{ borderColor: "var(--line)", background: "var(--inset)", color: "var(--text-3)" }}>
+        <Radar className="h-4 w-4" />
+      </span>
+      <p className="max-w-sm text-sm" style={{ color: "var(--text-3)" }}>{label}</p>
+    </div>
+  );
 }
 
 export function PrimaryBtn({ children, onClick, disabled, className = "" }: { children: ReactNode; onClick?: () => void; disabled?: boolean; className?: string }) {
@@ -113,7 +218,7 @@ export function PrimaryBtn({ children, onClick, disabled, className = "" }: { ch
     <button
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex items-center gap-1.5 rounded-[9px] bg-gradient-to-b from-orange-400 to-orange-600 px-3.5 py-2 text-xs font-semibold text-white shadow-[0_6px_18px_-4px_rgba(255,125,31,0.55)] ring-1 ring-orange-300/40 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 ${className}`}
+      className={`fill-accent inline-flex items-center gap-1.5 rounded-[9px] px-3.5 py-2 text-xs font-semibold shadow-[0_6px_18px_-4px_rgba(255,125,31,0.45)] transition disabled:cursor-not-allowed disabled:opacity-40 ${className}`}
     >
       {children}
     </button>
@@ -134,6 +239,10 @@ export function GhostBtn({ children, onClick, disabled, className = "" }: { chil
 
 export function inputCls() {
   return "w-full rounded-[10px] border border-[color:var(--line-strong)] bg-[color:var(--inset-2)] px-3 py-2 text-sm text-[color:var(--text)] outline-none transition placeholder:text-[color:var(--text-3)] focus:border-[color:var(--orange)]";
+}
+
+export function selectCls() {
+  return "rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm outline-none focus:border-orange-400/60";
 }
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {

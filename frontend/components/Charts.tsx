@@ -95,7 +95,7 @@ export function LineChart({ data, color = "#f97316", height = 120, unit = "" }: 
       {h && hover !== null && (
         <div
           className="pointer-events-none absolute -top-1 z-10 -translate-x-1/2 rounded-lg border px-2.5 py-1 text-[11px] font-semibold shadow-xl"
-          style={{ left: `${Math.min(94, Math.max(6, (h.x / 560) * 100))}%`, background: "rgba(8, 12, 12, 0.92)", color: "#fff", borderColor: "rgba(255,255,255,0.18)" }}
+          style={{ left: `${Math.min(94, Math.max(6, (h.x / 560) * 100))}%`, background: "rgba(4, 6, 6, 0.96)", color: "#fff", borderColor: "rgba(255,255,255,0.22)" }}
         >
           {h.v.toFixed(1)}{unit}
         </div>

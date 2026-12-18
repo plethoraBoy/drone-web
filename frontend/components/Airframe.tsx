@@ -294,12 +294,12 @@ export function AttitudeIndicator({ pitch, roll, size = 132 }: { pitch: number |
             <circle cx="60" cy="60" r="54" />
           </clipPath>
           <linearGradient id={`sky-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#123a2c" />
-            <stop offset="100%" stopColor="#1d5c42" />
+            <stop offset="0%" stopColor="#05170f" />
+            <stop offset="100%" stopColor="#08241a" />
           </linearGradient>
           <linearGradient id={`gnd-${uid}`} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#241a12" />
-            <stop offset="100%" stopColor="#3a291b" />
+            <stop offset="0%" stopColor="#1a0d03" />
+            <stop offset="100%" stopColor="#241408" />
           </linearGradient>
         </defs>
         <circle cx="60" cy="60" r="54" fill="var(--inset-2)" />
@@ -315,8 +315,8 @@ export function AttitudeIndicator({ pitch, roll, size = 132 }: { pitch: number |
                 return (
                   <g key={deg}>
                     <line x1={60 - w} x2={60 + w} y1={y} y2={y} stroke="rgba(255,255,255,0.55)" strokeWidth="0.9" />
-                    <text x={60 + w + 4} y={y + 2.4} fontSize="6" fill="rgba(255,255,255,0.7)">{Math.abs(deg)}</text>
-                    <text x={60 - w - 9} y={y + 2.4} fontSize="6" fill="rgba(255,255,255,0.7)">{Math.abs(deg)}</text>
+                    <text x={60 + w + 4} y={y + 2.4} fontSize="6" fill="#ffffff">{Math.abs(deg)}</text>
+                    <text x={60 - w - 9} y={y + 2.4} fontSize="6" fill="#ffffff">{Math.abs(deg)}</text>
                   </g>
                 );
               })}
@@ -381,7 +381,7 @@ export function VerticalTape({
             </div>
           );
         })}
-        <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 border-y" style={{ borderColor: "var(--orange)", background: "color-mix(in srgb, var(--orange) 12%, transparent)", boxShadow: "0 0 10px rgba(255,125,31,0.25)" }} />
+        <div className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 border-y" style={{ borderColor: "var(--orange)", background: "color-mix(in srgb, var(--orange) 3%, transparent)", boxShadow: "0 0 10px rgba(255,125,31,0.25)" }} />
       </div>
       <span className="mt-1 whitespace-nowrap text-[12px] font-semibold tabular-nums t1">
         {value === null ? "—" : `${v.toFixed(digits)}${unit}`}

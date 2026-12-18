@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { api } from "@/lib/api";
-import { Loading, ErrorState, Empty, SimBadge } from "@/components/ui";
+import { Loading, ErrorState, Empty, SimBadge, Segmented } from "@/components/ui";
 import { Spark } from "@/components/Charts";
 import {
   BatteryPack, CompassRose, DroneGlyph, RotorVisual, SegMeter, SignalHistogram, SubsystemBars,
@@ -317,7 +317,7 @@ export default function OverviewPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div
                 className="relative flex items-center gap-2.5 rounded-[10px] border px-3 py-2 backdrop-blur-md"
-                style={{ background: "color-mix(in srgb, var(--panel-solid) 82%, transparent)", borderColor: "var(--line-strong)" }}
+                style={{ background: "color-mix(in srgb, var(--panel-solid) 94%, transparent)", borderColor: "var(--line-strong)" }}
               >
                 <span className="h-7 w-[3px] rounded-full" style={{ background: "var(--mint)" }} />
                 <span className="flex flex-col">
@@ -340,34 +340,14 @@ export default function OverviewPage() {
                 </select>
               </div>
 
-              <div
-                className="flex items-center gap-1 rounded-[10px] border p-1 backdrop-blur-md"
-                style={{ background: "color-mix(in srgb, var(--panel-solid) 82%, transparent)", borderColor: "var(--line-strong)" }}
-                role="group"
-                aria-label="Map base layer"
-              >
-                {(["street", "satellite"] as const).map((l) => (
-                  <button
-                    key={l}
-                    onClick={() => setBase(l)}
-                    className="rounded-[7px] px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] transition"
-                    style={
-                      base === l
-                        ? { background: "linear-gradient(180deg,#ff9a3d 0%,#e85f05 100%)", color: "#fff", boxShadow: "0 4px 14px -4px rgba(255,125,31,0.65)" }
-                        : { color: "var(--text-2)" }
-                    }
-                  >
-                    {l}
-                  </button>
-                ))}
-              </div>
+              <Segmented options={["street", "satellite"] as const} value={base} onChange={setBase} ariaLabel="Map base layer" surface="solid" />
             </div>
 
             <div className="pointer-events-none flex flex-1 flex-col items-center justify-center gap-2 py-2">
               <DroneGlyph className="drone-float h-[150px] w-[260px] opacity-95 sm:h-[190px] sm:w-[330px] xl:h-[230px] xl:w-[380px]" />
               <div
                 className="flex items-center gap-2 rounded-full border px-3.5 py-1.5 backdrop-blur-md"
-                style={{ background: "color-mix(in srgb, var(--panel-solid) 76%, transparent)", borderColor: "var(--line)" }}
+                style={{ background: "color-mix(in srgb, var(--panel-solid) 94%, transparent)", borderColor: "var(--line)" }}
               >
                 <Crosshair className="h-3 w-3" style={{ color: "var(--mint)" }} />
                 <span className="text-[10px] font-semibold uppercase tracking-[0.16em] t1">{selected.status.replaceAll("_", " ")}</span>
@@ -376,7 +356,7 @@ export default function OverviewPage() {
               </div>
             </div>
 
-            <p className="hidden text-center text-[9px] uppercase tracking-[0.18em] t3 lg:block">
+            <p className="hidden text-center text-[9px] uppercase tracking-[0.18em] lg:block" style={{ color: "#f0f4f3" }}>
               Live fleet map · click any marker to switch aircraft
             </p>
           </div>

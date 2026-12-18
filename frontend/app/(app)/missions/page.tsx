@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Send, CheckCircle2, XCircle, Play, Pause, Ban, Copy, ShieldCheck, Trash2, MapPin, Upload } from "lucide-react";
 import { api } from "@/lib/api";
-import { Panel, StatusBadge, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, Field, inputCls, fmtDate } from "@/components/ui";
+import { Panel, StatusBadge, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, Field, inputCls, selectCls, fmtDate, PageHeader, Segmented, Tile } from "@/components/ui";
 import FleetMap from "@/components/FleetMap";
 import type { Mission, Waypoint } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth";
@@ -140,21 +140,15 @@ export default function MissionsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Flight Missions</h1>
-          <p className="text-sm text-zinc-400">Plan waypoints on the map, validate geofences/altitude, submit for approval, then execute through the command service.</p>
-        </div>
-        <PrimaryBtn onClick={openCreate}><Plus className="h-4 w-4" /> New Mission</PrimaryBtn>
-      </div>
+      <PageHeader
+        title="Flight Missions"
+        subtitle="Plan waypoints on the map, validate geofences/altitude, submit for approval, then execute through the command service."
+        actions={<PrimaryBtn onClick={openCreate}><Plus className="h-4 w-4" /> New Mission</PrimaryBtn>}
+      />
 
       {showEditor && (
         <Panel title={editing ? `Edit Mission — ${editing.name}` : "Mission Planner"} icon={<MapPin className="h-4 w-4 text-orange-400" />} right={
-          <div className="flex rounded-lg border border-white/10 bg-white/5 p-0.5">
-            {(["street", "satellite"] as const).map((l) => (
-              <button key={l} onClick={() => setBase(l)} className={`rounded-md px-2.5 py-1 text-[11px] font-medium capitalize ${base === l ? "bg-white text-black" : "text-zinc-300"}`}>{l}</button>
-            ))}
-          </div>
+          <Segmented options={["street", "satellite"] as const} value={base} onChange={setBase} ariaLabel="Map base layer" size="sm" />
         }>
           <div className="grid gap-4 xl:grid-cols-5">
             <div className="xl:col-span-3">
@@ -188,7 +182,7 @@ export default function MissionsPage() {
                 <ul className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
                   {wps.map((w, i) => (
                     <li key={i} className="flex items-center gap-2 rounded-lg bg-black/30 px-2.5 py-1.5 text-xs">
-                      <span className="flex h-5 w-5 items-center justify-center rounded-full bg-orange-500 text-[10px] font-bold text-white">{i + 1}</span>
+                      <span className="flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-bold" style={{ background: "var(--accent-fill)", color: "var(--on-accent)" }}>{i + 1}</span>
                       <span className="text-zinc-300">{w.lat.toFixed(5)}, {w.lng.toFixed(5)}</span>
                       <input type="number" min={5} max={400} value={w.altitude_m} onChange={(e) => setWps(wps.map((x, j) => j === i ? { ...x, altitude_m: Number(e.target.value) } : x))} className="ml-auto w-16 rounded bg-black/40 px-1.5 py-1 text-right outline-none" title="Altitude m" />
                       <span className="text-zinc-500">m</span>
@@ -217,7 +211,7 @@ export default function MissionsPage() {
 
       <Panel>
         <div className="flex flex-wrap items-center gap-2">
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm outline-none">
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={selectCls()}>
             <option value="">All statuses</option>
             {["DRAFT", "READY", "PENDING_APPROVAL", "APPROVED", "RUNNING", "PAUSED", "COMPLETED", "CANCELLED", "FAILED"].map((s) => <option key={s} value={s}>{s.replaceAll("_", " ")}</option>)}
           </select>
@@ -229,7 +223,7 @@ export default function MissionsPage() {
       {listQ.isLoading ? <Loading /> : listQ.error ? <ErrorState error={listQ.error} onRetry={() => listQ.refetch()} /> : (
         <div className="grid gap-3 lg:grid-cols-2">
           {missions.map((m) => (
-            <div key={m.id} className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+            <Tile key={m.id}>
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <h3 className="font-semibold">{m.name}</h3>
@@ -269,7 +263,7 @@ export default function MissionsPage() {
                 <GhostBtn disabled={act.isPending} onClick={() => act.mutate({ kind: "duplicate", id: m.id })}><Copy className="h-3.5 w-3.5" /> Duplicate</GhostBtn>
               </div>
               {uploadedIds[m.id] && <UploadStatus missionId={m.id} />}
-            </div>
+            </Tile>
           ))}
           {!missions.length && <Empty label="No missions yet. Create one with the planner above." />}
         </div>

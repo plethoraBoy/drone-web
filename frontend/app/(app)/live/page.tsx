@@ -7,7 +7,7 @@ import {
   Radio, Signal, Navigation, AlertTriangle, Crosshair, Satellite, Timer, Activity, Compass as CompassIcon, Plane, Plug,
 } from "lucide-react";
 import { api } from "@/lib/api";
-import { StatusBadge, SimBadge, Loading, ErrorState, Empty, fmtAge } from "@/components/ui";
+import { StatusBadge, SimBadge, Loading, ErrorState, Empty, fmtAge, Segmented, MapChip } from "@/components/ui";
 import FleetMap from "@/components/FleetMap";
 import { CommandPanel } from "@/components/CommandPanel";
 import { AttitudeIndicator, CompassRose, Equalizer, VerticalTape } from "@/components/Airframe";
@@ -123,7 +123,7 @@ export default function LiveOpsPage() {
               key={d.id}
               onClick={() => selectDrone(d.id)}
               className="flex items-center gap-2 rounded-[7px] border px-2.5 py-1.5 transition hover:brightness-110"
-              style={{ borderColor: on ? "color-mix(in srgb, var(--orange) 55%, transparent)" : "var(--line)", background: on ? "color-mix(in srgb, var(--orange) 12%, transparent)" : "var(--inset)" }}
+              style={{ borderColor: on ? "color-mix(in srgb, var(--orange) 55%, transparent)" : "var(--line)", background: on ? "color-mix(in srgb, var(--orange) 3%, transparent)" : "var(--inset)" }}
               aria-pressed={on}
             >
               <span className="h-[6px] w-[6px] rounded-full" style={{ background: toneColor(t), boxShadow: `0 0 7px ${toneColor(t)}` }} />
@@ -138,13 +138,7 @@ export default function LiveOpsPage() {
             <Equalizer active />
             <span className="micro !text-[8px] whitespace-nowrap">Live Feed</span>
           </span>
-          <div className="flex items-center gap-1 rounded-[8px] border p-[3px]" style={{ borderColor: "var(--line-strong)", background: "var(--inset)" }} role="group" aria-label="Map base layer">
-            {(["street", "satellite"] as const).map((l) => (
-              <button key={l} onClick={() => setBase(l)} className="rounded-[5px] px-2 py-1 text-[9px] font-semibold uppercase tracking-[0.1em] transition" style={base === l ? { background: "linear-gradient(180deg,#ff9a3d,#e85f05)", color: "#fff" } : { color: "var(--text-2)" }}>
-                {l}
-              </button>
-            ))}
-          </div>
+          <Segmented options={["street", "satellite"] as const} value={base} onChange={setBase} ariaLabel="Map base layer" />
         </div>
       </section>
 
@@ -158,25 +152,23 @@ export default function LiveOpsPage() {
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-20 bg-gradient-to-t from-black/55 to-transparent" />
 
           <div className="pointer-events-none absolute left-3.5 top-3.5 z-10 flex flex-wrap items-center gap-2">
-            <span className="pill pill-mint"><span className="pill-dot pulse-dot" style={{ background: "currentColor" }} /> Live Track</span>
-            {active?.integration_type === "SIMULATION" && <span className="pill pill-orange">SIM</span>}
-            {mode && <span className="pill pill-gray">{mode.replaceAll("_", " ")}</span>}
+            <span className="pill pill-mint pill-overlay"><span className="pill-dot pulse-dot" style={{ background: "currentColor" }} /> Live Track</span>
+            {active?.integration_type === "SIMULATION" && <span className="pill pill-orange pill-overlay">SIM</span>}
+            {mode && <span className="pill pill-gray pill-overlay">{mode.replaceAll("_", " ")}</span>}
           </div>
 
           <div className="pointer-events-none absolute bottom-3.5 left-3.5 z-10 flex flex-wrap items-center gap-2">
-            <span className="flex items-center gap-2 rounded-[8px] border px-2.5 py-1.5 text-[10px] font-medium uppercase tracking-[0.1em] backdrop-blur-md" style={{ background: "rgba(8,12,12,0.78)", borderColor: "rgba(255,255,255,0.12)", color: "#e9eeee" }}>
-              <Navigation className="h-3 w-3" style={{ color: "var(--mint)" }} />
+            <MapChip>
+              <Navigation className="h-3 w-3" style={{ color: "#dcffe6" }} />
               {active?.drone_code ?? "NO VEHICLE"} · {altitude !== null ? `${altitude.toFixed(0)} m` : "NO ALT"}
-            </span>
-            <span className="rounded-[8px] border px-2.5 py-1.5 text-[10px] uppercase tracking-[0.1em] backdrop-blur-md" style={{ background: "rgba(8,12,12,0.78)", borderColor: "rgba(255,255,255,0.12)", color: "#e9eeee" }}>
-              {trail.length} track pts
-            </span>
+            </MapChip>
+            <MapChip>{trail.length} track pts</MapChip>
           </div>
 
           {active && active.lat !== null && active.lng !== null && (
-            <div className="pointer-events-none absolute bottom-3.5 right-3.5 z-10 rounded-[8px] border px-2.5 py-1.5 text-[10px] tabular-nums backdrop-blur-md" style={{ background: "rgba(8,12,12,0.78)", borderColor: "rgba(255,255,255,0.12)", color: "#e9eeee" }}>
+            <MapChip className="pointer-events-none absolute bottom-3.5 right-3.5 z-10 tabular-nums">
               {Math.abs(active.lat).toFixed(5)}°{active.lat >= 0 ? "N" : "S"} {Math.abs(active.lng).toFixed(5)}°{active.lng >= 0 ? "E" : "W"}
-            </div>
+            </MapChip>
           )}
         </section>
 

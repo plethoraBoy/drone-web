@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, Download } from "lucide-react";
 import { api } from "@/lib/api";
-import { Panel, SimBadge, Loading, ErrorState, Empty, GhostBtn, num, fmtAge } from "@/components/ui";
+import { Panel, SimBadge, Loading, ErrorState, Empty, GhostBtn, num, fmtAge, selectCls, PageHeader, TableHead } from "@/components/ui";
 import { LineChart } from "@/components/Charts";
 
 const FIELDS = [
@@ -50,24 +50,25 @@ export default function TelemetryPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><Activity className="h-6 w-6 text-orange-400" /> Telemetry Analytics</h1>
-          <p className="text-sm text-zinc-400">Real-time and historical telemetry for the selected drone. Missing fields stay missing — never invented.</p>
-        </div>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          <select value={activeId} onChange={(e) => setDroneId(e.target.value)} className="min-w-0 max-w-full flex-1 rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm outline-none sm:flex-none">
-            {drones.map((d) => <option key={d.id} value={d.id}>{d.name} ({d.integration_type})</option>)}
-          </select>
-          <select value={limit} onChange={(e) => setLimit(e.target.value)} className="min-w-0 rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm outline-none">
-            <option value="100">Last 100</option>
-            <option value="300">Last 300</option>
-            <option value="1000">Last 1000</option>
-            <option value="3000">Last 3000</option>
-          </select>
-          <GhostBtn onClick={exportCsv} disabled={!hist.length}><Download className="h-3.5 w-3.5" /> Export CSV</GhostBtn>
-        </div>
-      </div>
+      <PageHeader
+        icon={Activity}
+        title="Telemetry Analytics"
+        subtitle="Real-time and historical telemetry for the selected drone. Missing fields stay missing — never invented."
+        actions={
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <select value={activeId} onChange={(e) => setDroneId(e.target.value)} className={`${selectCls()} min-w-0 max-w-full flex-1 sm:flex-none`}>
+              {drones.map((d) => <option key={d.id} value={d.id}>{d.name} ({d.integration_type})</option>)}
+            </select>
+            <select value={limit} onChange={(e) => setLimit(e.target.value)} className={`${selectCls()} min-w-0`}>
+              <option value="100">Last 100</option>
+              <option value="300">Last 300</option>
+              <option value="1000">Last 1000</option>
+              <option value="3000">Last 3000</option>
+            </select>
+            <GhostBtn onClick={exportCsv} disabled={!hist.length}><Download className="h-3.5 w-3.5" /> Export CSV</GhostBtn>
+          </div>
+        }
+      />
 
       {!drones.length ? (
         <Panel><Empty label="No drones registered. Add one from the fleet page." /></Panel>
@@ -100,9 +101,9 @@ export default function TelemetryPage() {
             <Panel title="Recent Samples">
               <div className="max-h-80 overflow-auto">
                 <table className="w-full text-left text-xs">
-                  <thead className="sticky top-0 bg-[#141416] text-zinc-500">
+                  <TableHead sticky>
                     <tr>{["Time", "Alt m", "Speed", "Batt %", "Signal", "GPS", "Mode"].map((h) => <th key={h} className="py-2 pr-3 font-medium">{h}</th>)}</tr>
-                  </thead>
+                  </TableHead>
                   <tbody>
                     {hist.slice(-15).reverse().map((h, i) => (
                       <tr key={i} className="border-b border-white/5">

@@ -294,7 +294,7 @@ fn user_row(u: &UserRow, p: Palette) -> El {
                     .h(30.0)
                     .center()
                     .radius(15.0)
-                    .fill(p.orange.alpha(0.16))
+                    .fill(p.orange.alpha(0.05))
                     .child(
                         text(
                             u.email

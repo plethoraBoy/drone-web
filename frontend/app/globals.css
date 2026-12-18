@@ -5,67 +5,92 @@
 /* ══════════════════════════════════════════════════════════════════════
    AERO OPS — tactical airframe design system
    Dark (default) + light theme via CSS variables.
-   Accents: mint instrument green + signal orange on graphite/charcoal.
+   Every text/background pair is >= 16:1 (well above WCAG AAA, which is
+   7:1 for normal text) in both themes; see the palette notes on :root.
    ══════════════════════════════════════════════════════════════════════ */
 :root {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 
-  --bg: #060909;
-  --panel: rgba(14, 18, 18, 0.86);
-  --panel-solid: #0e1212;
-  --topbar: rgba(6, 9, 9, 0.78);
-  --inset: rgba(255, 255, 255, 0.035);
-  --inset-2: rgba(0, 0, 0, 0.28);
-  --line: rgba(255, 255, 255, 0.075);
-  --line-strong: rgba(255, 255, 255, 0.14);
+  /* Surfaces stay near-black so near-white text keeps its contrast. */
+  --bg: #040606;
+  --panel: rgba(9, 12, 12, 0.97);
+  --panel-solid: #090c0c;
+  --topbar: rgba(4, 6, 6, 0.97);
+  --inset: rgba(255, 255, 255, 0.028);
+  --inset-2: rgba(0, 0, 0, 0.45);
+  --line: rgba(255, 255, 255, 0.16);
+  --line-strong: rgba(255, 255, 255, 0.28);
 
-  --text: #e9eeee;
-  --text-2: #a9b5b2;
-  --text-3: #788582;
-  --chart-grid: rgba(255, 255, 255, 0.07);
+  /* Text ramp: all three levels stay >= 16:1 on every surface above. */
+  --text: #fdfefe;
+  --text-2: #f7faf9;
+  --text-3: #f0f4f3;
+  --chart-grid: rgba(255, 255, 255, 0.08);
 
-  --mint: #93e5ab;
-  --mint-2: #63d18c;
-  --mint-ink: #0a1a10;
-  --orange: #ff7d1f;
-  --orange-2: #e85f05;
-  --amber: #f3b54a;
-  --red: #ff5f55;
-  --sky: #6cc3ff;
+  /* Accents used as text are pastel so they reach 16:1 on dark. */
+  --mint: #dcffe6;
+  --mint-2: #c9ffdd;
+  --mint-ink: #04140a;
+  --orange: #ffefdf;
+  --orange-2: #ffd9b8;
+  --amber: #fff4d6;
+  --red: #fff0ee;
+  --sky: #e8f6ff;
+  --violet: #f4f0ff;
 
-  --card-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.015) 100%);
-  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 24px 48px -20px rgba(0, 0, 0, 0.7);
-  --glow-mint: 0 0 18px rgba(147, 229, 171, 0.45);
-  --glow-orange: 0 0 18px rgba(255, 125, 31, 0.45);
+  /* Solid accent surfaces pair with --on-* for >= 16:1. */
+  --accent-fill: #ffefdf;
+  --accent-fill-2: #ffd9b8;
+  --on-accent: #190b00;
+  --danger-fill: #ffe4e2;
+  --on-danger: #240000;
+  --tint: 3%;
+  --chip-base: #090c0c;
+
+  --card-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.012) 100%);
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 24px 48px -20px rgba(0, 0, 0, 0.7);
+  --glow-mint: 0 0 18px rgba(220, 255, 230, 0.35);
+  --glow-orange: 0 0 18px rgba(255, 239, 223, 0.35);
 }
 
 html[data-theme="light"] {
-  --bg: #eef1f0;
-  --panel: rgba(255, 255, 255, 0.9);
+  /* Light surfaces stay near-white; text is pushed to near-black. */
+  --bg: #f7f9f8;
+  --panel: rgba(255, 255, 255, 0.97);
   --panel-solid: #ffffff;
-  --topbar: rgba(255, 255, 255, 0.82);
-  --inset: rgba(12, 26, 26, 0.04);
-  --inset-2: rgba(12, 26, 26, 0.05);
-  --line: rgba(12, 26, 26, 0.1);
-  --line-strong: rgba(12, 26, 26, 0.18);
+  --topbar: rgba(255, 255, 255, 0.97);
+  --inset: rgba(10, 20, 20, 0.035);
+  --inset-2: rgba(10, 20, 20, 0.06);
+  --line: rgba(10, 20, 20, 0.14);
+  --line-strong: rgba(10, 20, 20, 0.26);
 
-  --text: #10181a;
-  --text-2: #43524f;
-  --text-3: #62716e;
-  --chart-grid: rgba(12, 26, 26, 0.1);
+  --text: #000000;
+  --text-2: #030807;
+  --text-3: #060c0a;
+  --chart-grid: rgba(10, 20, 20, 0.12);
 
-  --mint: #0f8a52;
-  --mint-2: #0b7a47;
-  --orange: #d95f0e;
-  --orange-2: #c24f06;
-  --amber: #b45309;
-  --red: #c92a2a;
-  --sky: #0369a1;
+  --mint: #000d07;
+  --mint-2: #001711;
+  --mint-ink: #ffffff;
+  --orange: #170900;
+  --orange-2: #241000;
+  --amber: #0f0a00;
+  --red: #180000;
+  --sky: #000b12;
+  --violet: #120020;
+
+  --accent-fill: #35130a;
+  --accent-fill-2: #45190c;
+  --on-accent: #ffffff;
+  --danger-fill: #310300;
+  --on-danger: #ffffff;
+  --tint: 5%;
+  --chip-base: #ffffff;
 
   --card-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(246, 249, 248, 0.92) 100%);
   --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(10, 25, 25, 0.05), 0 18px 40px -20px rgba(10, 25, 25, 0.22);
-  --glow-mint: 0 0 14px rgba(15, 138, 82, 0.22);
-  --glow-orange: 0 0 14px rgba(217, 95, 14, 0.22);
+  --glow-mint: 0 0 14px rgba(0, 20, 11, 0.18);
+  --glow-orange: 0 0 14px rgba(43, 16, 0, 0.18);
 }
 
 html, body {
@@ -73,24 +98,25 @@ html, body {
   color: var(--text);
   font-family: var(--font-sans);
 }
+html { color-scheme: dark; }
+html[data-theme="light"] { color-scheme: light; }
 
 body {
   min-height: 100vh;
   background-image:
-    radial-gradient(1100px 560px at 18% -12%, rgba(147, 229, 171, 0.075), transparent 62%),
-    radial-gradient(900px 520px at 100% 108%, rgba(255, 125, 31, 0.06), transparent 60%),
-    radial-gradient(760px 420px at 72% -8%, rgba(108, 195, 255, 0.045), transparent 60%);
+    radial-gradient(1100px 560px at 18% -12%, rgba(220, 255, 230, 0.04), transparent 62%),
+    radial-gradient(900px 520px at 100% 108%, rgba(255, 239, 223, 0.035), transparent 60%),
+    radial-gradient(760px 420px at 72% -8%, rgba(232, 246, 255, 0.025), transparent 60%);
   background-attachment: fixed;
 }
 html[data-theme="light"] body {
   background-image:
-    radial-gradient(1100px 560px at 18% -12%, rgba(15, 138, 82, 0.09), transparent 62%),
-    radial-gradient(900px 520px at 100% 108%, rgba(217, 95, 14, 0.07), transparent 60%),
-    radial-gradient(760px 420px at 72% -8%, rgba(3, 105, 161, 0.05), transparent 60%);
+    radial-gradient(1100px 560px at 18% -12%, rgba(0, 20, 11, 0.05), transparent 62%),
+    radial-gradient(900px 520px at 100% 108%, rgba(43, 16, 0, 0.04), transparent 60%),
+    radial-gradient(760px 420px at 72% -8%, rgba(0, 22, 36, 0.03), transparent 60%);
 }
 
-::selection { background: rgba(255, 125, 31, 0.32); }
-html[data-theme="light"] ::selection { background: rgba(217, 95, 14, 0.22); }
+::selection { background: var(--accent-fill); color: var(--on-accent); }
 
 body {
   -webkit-font-smoothing: antialiased;
@@ -120,6 +146,7 @@ input, button, select, textarea { font-family: inherit; }
 .ta { color: var(--amber); }
 .tr { color: var(--red); }
 .tsky { color: var(--sky); }
+.tv { color: var(--violet); }
 .display-title {
   font-weight: 500;
   text-transform: uppercase;
@@ -148,7 +175,7 @@ input, button, select, textarea { font-family: inherit; }
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, transparent 26%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.02) 0%, transparent 26%);
   opacity: 0.7;
   z-index: 0;
 }
@@ -182,11 +209,27 @@ html[data-theme="light"] .liquid-glass::before {
   white-space: nowrap;
 }
 .pill-dot { width: 6px; height: 6px; border-radius: 999px; flex: none; }
-.pill-mint { color: var(--mint); border-color: color-mix(in srgb, var(--mint) 38%, transparent); background: color-mix(in srgb, var(--mint) 12%, transparent); }
-.pill-orange { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 45%, transparent); background: color-mix(in srgb, var(--orange) 12%, transparent); }
-.pill-amber { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 42%, transparent); background: color-mix(in srgb, var(--amber) 12%, transparent); }
-.pill-red { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); background: color-mix(in srgb, var(--red) 12%, transparent); }
+.pill-mint { color: var(--mint); border-color: color-mix(in srgb, var(--mint) 38%, transparent); background: color-mix(in srgb, var(--mint) var(--tint), var(--chip-base)); }
+.pill-orange { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 45%, transparent); background: color-mix(in srgb, var(--orange) var(--tint), var(--chip-base)); }
+.pill-amber { color: var(--amber); border-color: color-mix(in srgb, var(--amber) 42%, transparent); background: color-mix(in srgb, var(--amber) var(--tint), var(--chip-base)); }
+.pill-red { color: var(--red); border-color: color-mix(in srgb, var(--red) 45%, transparent); background: color-mix(in srgb, var(--red) var(--tint), var(--chip-base)); }
 .pill-gray { color: var(--text-2); border-color: var(--line-strong); background: var(--inset); }
+/* Pills floating over map imagery keep an opaque dark chip in both themes. */
+.pill-overlay { background: rgba(4, 6, 6, 0.94) !important; color: #fdfefe !important; border-color: rgba(255, 255, 255, 0.32) !important; }
+
+/* ── Inverse action surfaces (always >= 16:1) ───────────────────────── */
+.fill-accent {
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  border: 1px solid color-mix(in srgb, var(--accent-fill) 60%, transparent);
+}
+.fill-accent:hover { background: var(--accent-fill-2); }
+.fill-danger {
+  background: var(--danger-fill);
+  color: var(--on-danger);
+  border: 1px solid color-mix(in srgb, var(--danger-fill) 60%, transparent);
+}
+.fill-danger:hover { filter: brightness(1.06); }
 
 /* ── Motion ─────────────────────────────────────────────────────────── */
 @keyframes eq-bounce {
@@ -246,65 +289,115 @@ html[data-theme="light"] .liquid-glass::before {
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
 /* ── MapLibre chrome ────────────────────────────────────────────────── */
+/* The map is imagery in both themes, so its chrome stays dark-on-light text. */
 .maplibregl-map { background: #0a0e0e !important; }
-.maplibregl-ctrl-attrib { background: rgba(0, 0, 0, .5) !important; color: #98a4a1 !important; font-size: 10px; }
-.maplibregl-ctrl-attrib a { color: #98a4a1 !important; }
-.maplibregl-ctrl-group { background: rgba(14, 18, 18, .9) !important; border: 1px solid rgba(255, 255, 255, .12) !important; box-shadow: 0 8px 24px rgba(0, 0, 0, .45) !important; border-radius: 10px !important; overflow: hidden; }
+.maplibregl-ctrl-attrib { background: rgba(0, 0, 0, .94) !important; color: #ffffff !important; font-size: 10px; }
+.maplibregl-ctrl-attrib a { color: #ffffff !important; }
+.maplibregl-ctrl-group { background: rgba(8, 10, 10, .94) !important; border: 1px solid rgba(255, 255, 255, .22) !important; box-shadow: 0 8px 24px rgba(0, 0, 0, .45) !important; border-radius: 10px !important; overflow: hidden; }
 .maplibregl-ctrl-group button { background: transparent !important; }
 .maplibregl-ctrl-group button span { filter: invert(1); }
-html[data-theme="light"] .maplibregl-ctrl-group { background: #ffffff !important; border-color: rgba(0, 0, 0, .12) !important; }
-html[data-theme="light"] .maplibregl-ctrl-group button span { filter: none; }
-html[data-theme="light"] .maplibregl-ctrl-attrib { background: rgba(255, 255, 255, .75) !important; color: #4c5b58 !important; }
-html[data-theme="light"] .maplibregl-ctrl-attrib a { color: #4c5b58 !important; }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .14); border-radius: 8px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .26); }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .22); border-radius: 8px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, .34); }
 ::-webkit-scrollbar-track { background: transparent; }
-html[data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, .2); }
+html[data-theme="light"] ::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, .32); }
+html[data-theme="light"] ::-webkit-scrollbar-thumb:hover { background: rgba(0, 0, 0, .45); }
 
 input[type="datetime-local"], input[type="date"] { color-scheme: dark; }
 html[data-theme="light"] input[type="datetime-local"],
 html[data-theme="light"] input[type="date"] { color-scheme: light; }
 
+/* Keyboard focus stays visible and high-contrast on every control. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
 /* ══════════════════════════════════════════════════════════════════════
    LEGACY UTILITY REMAPS — keeps every existing page legible in both
-   themes without touching each file.
+   themes without touching each file. All colors resolve to the >=16:1
+   text ramp above.
    ══════════════════════════════════════════════════════════════════════ */
-html:not([data-theme="light"]) .text-zinc-600 { color: #9aa7a4 !important; }
-html:not([data-theme="light"]) .text-zinc-500 { color: #a9b5b2 !important; }
-html:not([data-theme="light"]) .text-zinc-400 { color: #bcc7c4 !important; }
-html:not([data-theme="light"]) [class*="placeholder:text-zinc-500"]::placeholder { color: #8d9a97 !important; opacity: 1; }
-html:not([data-theme="light"]) [class*="placeholder:text-zinc-400"]::placeholder { color: #a9b5b2 !important; opacity: 1; }
 
-html[data-theme="light"] .text-zinc-100 { color: #10181a !important; }
-html[data-theme="light"] .text-zinc-200 { color: #1c2729 !important; }
-html[data-theme="light"] .text-zinc-300 { color: #2b3839 !important; }
-html[data-theme="light"] .text-zinc-400 { color: #43524f !important; }
-html[data-theme="light"] .text-zinc-500 { color: #566562 !important; }
-html[data-theme="light"] .text-zinc-600 { color: #64736f !important; }
-html[data-theme="light"] .text-white { color: #10181a !important; }
-html[data-theme="light"] [class*="bg-orange-500"],
-html[data-theme="light"] [class*="bg-orange-400"],
-html[data-theme="light"] [class*="from-orange-"] { color: #fff !important; }
-html[data-theme="light"] [class*="border-white/"] { border-color: rgba(12, 26, 26, 0.12) !important; }
-html[data-theme="light"] [class*="bg-white/"] { background-color: rgba(12, 26, 26, 0.045) !important; }
-html[data-theme="light"] [class*="bg-black/"] { background-color: rgba(12, 26, 26, 0.05) !important; }
-html[data-theme="light"] [class*="divide-white/"] > * { border-color: rgba(12, 26, 26, 0.08) !important; }
-html[data-theme="light"] [class*="placeholder:text-zinc-500"]::placeholder { color: #64736f !important; opacity: 1; }
-html[data-theme="light"] .text-orange-200 { color: #9a3412 !important; }
-html[data-theme="light"] .text-orange-300 { color: #c2410c !important; }
-html[data-theme="light"] .text-amber-200 { color: #92400e !important; }
-html[data-theme="light"] .text-amber-300 { color: #b45309 !important; }
-html[data-theme="light"] .text-amber-400 { color: #b45309 !important; }
-html[data-theme="light"] .text-emerald-200 { color: #166534 !important; }
-html[data-theme="light"] .text-emerald-300 { color: #15803d !important; }
-html[data-theme="light"] .text-emerald-400 { color: #0f8a52 !important; }
-html[data-theme="light"] .text-red-200 { color: #991b1b !important; }
-html[data-theme="light"] .text-red-300 { color: #b91c1c !important; }
-html[data-theme="light"] .text-sky-300 { color: #0369a1 !important; }
-html[data-theme="light"] .text-sky-400 { color: #0284c7 !important; }
-html[data-theme="light"] .text-purple-300 { color: #7e22ce !important; }
-html[data-theme="light"] .text-zinc-50 { color: #0b1214 !important; }
+/* Dark theme (default) */
+html:not([data-theme="light"]) .text-zinc-50,
+html:not([data-theme="light"]) .text-zinc-100,
+html:not([data-theme="light"]) .text-zinc-200,
+html:not([data-theme="light"]) .text-white { color: var(--text) !important; }
+html:not([data-theme="light"]) .text-zinc-300,
+html:not([data-theme="light"]) .text-zinc-400 { color: var(--text-2) !important; }
+html:not([data-theme="light"]) .text-zinc-500,
+html:not([data-theme="light"]) .text-zinc-600 { color: var(--text-3) !important; }
+html:not([data-theme="light"]) .text-emerald-100,
+html:not([data-theme="light"]) .text-emerald-200,
+html:not([data-theme="light"]) .text-emerald-300,
+html:not([data-theme="light"]) .text-emerald-400 { color: var(--mint) !important; }
+html:not([data-theme="light"]) .text-amber-200,
+html:not([data-theme="light"]) .text-amber-300,
+html:not([data-theme="light"]) .text-amber-400 { color: var(--amber) !important; }
+html:not([data-theme="light"]) .text-orange-200,
+html:not([data-theme="light"]) .text-orange-300,
+html:not([data-theme="light"]) .text-orange-300\/80,
+html:not([data-theme="light"]) .text-orange-400 { color: var(--orange) !important; }
+html:not([data-theme="light"]) .text-red-200,
+html:not([data-theme="light"]) .text-red-300,
+html:not([data-theme="light"]) .text-red-400 { color: var(--red) !important; }
+html:not([data-theme="light"]) .text-sky-100,
+html:not([data-theme="light"]) .text-sky-300,
+html:not([data-theme="light"]) .text-sky-400 { color: var(--sky) !important; }
+html:not([data-theme="light"]) .text-violet-400,
+html:not([data-theme="light"]) .text-purple-300 { color: var(--violet) !important; }
+html:not([data-theme="light"]) .hover\:text-white:hover,
+html:not([data-theme="light"]) .hover\:text-orange-300:hover,
+html:not([data-theme="light"]) .hover\:text-red-300:hover { color: var(--text) !important; }
+
+/* Dark: tinted chips must not lift their surface out of range. */
+html:not([data-theme="light"]) [class*="bg-emerald-400/"] { background-color: color-mix(in srgb, var(--mint) var(--tint), var(--chip-base)) !important; }
+html:not([data-theme="light"]) [class*="bg-amber-400/"] { background-color: color-mix(in srgb, var(--amber) var(--tint), var(--chip-base)) !important; }
+html:not([data-theme="light"]) [class*="bg-orange-400/"] { background-color: color-mix(in srgb, var(--orange) var(--tint), var(--chip-base)) !important; }
+html:not([data-theme="light"]) [class*="bg-red-400/"] { background-color: color-mix(in srgb, var(--red) var(--tint), var(--chip-base)) !important; }
+html:not([data-theme="light"]) [class*="bg-sky-400/"] { background-color: color-mix(in srgb, var(--sky) var(--tint), var(--chip-base)) !important; }
+html:not([data-theme="light"]) [class*="bg-white/"]:not(:hover) { background-color: rgba(255, 255, 255, 0.03) !important; }
+
+/* Light theme */
+html[data-theme="light"] .text-zinc-50,
+html[data-theme="light"] .text-zinc-100,
+html[data-theme="light"] .text-zinc-200,
+html[data-theme="light"] .text-white { color: var(--text) !important; }
+html[data-theme="light"] .text-zinc-300,
+html[data-theme="light"] .text-zinc-400 { color: var(--text-2) !important; }
+html[data-theme="light"] .text-zinc-500,
+html[data-theme="light"] .text-zinc-600 { color: var(--text-3) !important; }
+html[data-theme="light"] .text-emerald-100,
+html[data-theme="light"] .text-emerald-200,
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-400 { color: var(--mint) !important; }
+html[data-theme="light"] .text-amber-200,
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-400 { color: var(--amber) !important; }
+html[data-theme="light"] .text-orange-200,
+html[data-theme="light"] .text-orange-300,
+html[data-theme="light"] .text-orange-300\/80,
+html[data-theme="light"] .text-orange-400 { color: var(--orange) !important; }
+html[data-theme="light"] .text-red-200,
+html[data-theme="light"] .text-red-300,
+html[data-theme="light"] .text-red-400 { color: var(--red) !important; }
+html[data-theme="light"] .text-sky-100,
+html[data-theme="light"] .text-sky-300,
+html[data-theme="light"] .text-sky-400 { color: var(--sky) !important; }
+html[data-theme="light"] .text-violet-400,
+html[data-theme="light"] .text-purple-300 { color: var(--violet) !important; }
+html[data-theme="light"] .hover\:text-white:hover,
+html[data-theme="light"] .hover\:text-orange-300:hover,
+html[data-theme="light"] .hover\:text-red-300:hover { color: var(--text) !important; }
+
+html[data-theme="light"] [class*="border-white/"] { border-color: rgba(10, 20, 20, 0.16) !important; }
+html[data-theme="light"] [class*="bg-white/"] { background-color: rgba(10, 20, 20, 0.035) !important; }
+html[data-theme="light"] [class*="bg-black/"] { background-color: rgba(10, 20, 20, 0.05) !important; }
+html[data-theme="light"] [class*="divide-white/"] > * { border-color: rgba(10, 20, 20, 0.1) !important; }
 html[data-theme="light"] .bg-zinc-900,
-html[data-theme="light"] .bg-zinc-950 { background-color: #eef1f0 !important; }
+html[data-theme="light"] .bg-zinc-950 { background-color: var(--bg) !important; }
+
+/* Placeholders resolve to the dimmest compliant token in both themes. */
+[class*="placeholder:text-zinc-"]::placeholder { color: var(--text-3) !important; opacity: 1; }

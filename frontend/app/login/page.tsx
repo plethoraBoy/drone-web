@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Loader2, AlertTriangle, ShieldCheck, Radio, Activity } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuthStore } from "@/stores/auth";
-import { inputCls } from "@/components/ui";
+import { ThemeToggle, inputCls } from "@/components/ui";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -32,6 +32,7 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-dvh items-center justify-center px-4 py-5 sm:py-10">
+      <ThemeToggle className="fixed right-4 top-4" />
       <div className="w-full max-w-[420px]">
         <div className="mb-5 flex flex-col items-center text-center sm:mb-7">
           <div
@@ -66,7 +67,7 @@ export default function LoginPage() {
 
           <button
             disabled={busy}
-            className="mt-4 flex w-full items-center justify-center gap-2 rounded-[10px] bg-gradient-to-b from-orange-400 to-orange-600 py-2.5 text-sm font-semibold text-white shadow-[0_10px_26px_-8px_rgba(255,125,31,0.7)] ring-1 ring-orange-300/40 transition hover:brightness-110 disabled:opacity-50"
+            className="fill-accent mt-4 flex w-full items-center justify-center gap-2 rounded-[10px] py-2.5 text-sm font-semibold shadow-[0_10px_26px_-8px_rgba(255,125,31,0.55)] transition disabled:opacity-50"
           >
             {busy && <Loader2 className="h-4 w-4 animate-spin" />}
             Sign in

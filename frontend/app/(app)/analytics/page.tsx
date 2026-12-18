@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { BarChart3, Download, FileText } from "lucide-react";
 import { api } from "@/lib/api";
-import { Panel, Loading, ErrorState, Empty, GhostBtn, StatusBadge, BatteryBar } from "@/components/ui";
+import { Panel, Loading, ErrorState, Empty, GhostBtn, StatusBadge, BatteryBar, PageHeader, Tile } from "@/components/ui";
 import { BarChart, Donut } from "@/components/Charts";
 
 export default function AnalyticsPage() {
@@ -28,25 +28,26 @@ export default function AnalyticsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><BarChart3 className="h-6 w-6 text-orange-400" /> Analytics & Reports</h1>
-          <p className="text-sm text-zinc-400">Utilization, mission performance, battery health and fleet trends — computed from your operational data.</p>
-        </div>
-        <div className="flex gap-2">
-          <a href={api.exportUrl()} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs hover:bg-white/10">
-            <Download className="h-3.5 w-3.5" /> Export fleet CSV
-          </a>
-          <GhostBtn onClick={() => window.print()}><FileText className="h-3.5 w-3.5" /> Print / PDF (browser)</GhostBtn>
-        </div>
-      </div>
+      <PageHeader
+        icon={BarChart3}
+        title="Analytics & Reports"
+        subtitle="Utilization, mission performance, battery health and fleet trends — computed from your operational data."
+        actions={
+          <div className="flex gap-2">
+            <a href={api.exportUrl()} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs hover:bg-white/10">
+              <Download className="h-3.5 w-3.5" /> Export fleet CSV
+            </a>
+            <GhostBtn onClick={() => window.print()}><FileText className="h-3.5 w-3.5" /> Print / PDF (browser)</GhostBtn>
+          </div>
+        }
+      />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {cards.map(([label, value]) => (
-          <div key={label} className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+          <Tile key={label}>
             <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">{label}</p>
             <p className="mt-1 text-2xl font-semibold">{value}</p>
-          </div>
+          </Tile>
         ))}
       </div>
 

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Database, Send } from "lucide-react";
 import { useState } from "react";
 import { api } from "@/lib/api";
-import { Panel, SimBadge, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, Field, inputCls, fmtAge, StatusBadge } from "@/components/ui";
+import { Panel, SimBadge, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, Field, inputCls, selectCls, fmtAge, StatusBadge, PageHeader, InsetRow } from "@/components/ui";
 
 const FIELD_GROUPS: Record<string, string[]> = {
   "Flight": ["lat", "lng", "altitude", "relative_altitude", "ground_speed", "vertical_speed", "heading", "pitch", "roll", "yaw", "flight_mode", "armed", "flight_duration_secs", "mission_progress"],
@@ -58,13 +58,10 @@ export default function DataCollectionPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><Database className="h-6 w-6 text-orange-400" /> Data Collection</h1>
-        <p className="text-sm text-zinc-400">Capability-driven telemetry coverage: what each drone actually reports, ingestion quality, and a manual ingest test (stored with source MANUAL).</p>
-      </div>
+      <PageHeader icon={Database} title="Data Collection" subtitle="Capability-driven telemetry coverage: what each drone actually reports, ingestion quality, and a manual ingest test (stored with source MANUAL)." />
 
       <div className="flex flex-wrap items-center gap-2">
-        <select value={activeId} onChange={(e) => setDroneId(e.target.value)} className="rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm outline-none">
+        <select value={activeId} onChange={(e) => setDroneId(e.target.value)} className={selectCls()}>
           {drones.map((d) => <option key={d.id} value={d.id}>{d.name} — {d.integration_type}</option>)}
         </select>
         {drones.find((d) => d.id === activeId)?.integration_type === "SIMULATION" && <SimBadge />}
@@ -81,7 +78,7 @@ export default function DataCollectionPage() {
                 ["With battery", String(quality.with_battery ?? 0)],
                 ["Last event", quality.last_event_at ? fmtAge(String(quality.last_event_at)) : "—"],
               ].map(([k, v]) => (
-                <div key={k} className="flex justify-between rounded-lg bg-black/30 px-3 py-2"><dt className="text-zinc-400">{k}</dt><dd className="font-semibold">{v}</dd></div>
+                <InsetRow key={k} className="flex justify-between"><dt className="text-zinc-400">{k}</dt><dd className="font-semibold">{v}</dd></InsetRow>
               ))}
             </dl>
           )}

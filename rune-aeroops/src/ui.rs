@@ -49,7 +49,7 @@ pub fn pill(_p: Palette, s: &str, tone: Color) -> El {
     el().px(8.0)
         .py(2.0)
         .radius(99.0)
-        .fill(tone.alpha(0.14))
+        .fill(tone.alpha(0.05))
         .border(1.0, tone.alpha(0.38))
         .child(text(s.to_string()).font(type_::MICRO).color(tone))
 }
@@ -66,7 +66,7 @@ pub fn button(p: Palette, label: &str, primary: bool) -> El {
             text(label.to_string())
                 .font(type_::LABEL)
                 .color(if primary {
-                    Color::srgb(0xffffff)
+                    p.bg
                 } else {
                     p.text
                 }),
@@ -131,7 +131,7 @@ pub fn error(p: Palette, message: &str) -> El {
     el().w_full()
         .padding(12.0)
         .radius(10.0)
-        .fill(p.red.alpha(0.1))
+        .fill(p.red.alpha(0.05))
         .border(1.0, p.red.alpha(0.35))
         .child(text(message.to_string()).font(type_::BODY).color(p.red))
 }

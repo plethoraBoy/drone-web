@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Plus, Search, Trash2, Pencil, Eye } from "lucide-react";
 import { api } from "@/lib/api";
-import { Panel, StatusBadge, SimBadge, BatteryBar, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, Field, inputCls, fmtAge } from "@/components/ui";
+import { Panel, StatusBadge, SimBadge, BatteryBar, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, Field, inputCls, selectCls, fmtAge, PageHeader, TableHead } from "@/components/ui";
 import type { Drone } from "@/lib/types";
 
 const emptyForm = {
@@ -90,13 +90,11 @@ function FleetInner() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Drone Fleet</h1>
-          <p className="text-sm text-zinc-400">{total} registered drones in your organization · Pixhawk hardware appears here automatically when its bridge connects</p>
-        </div>
-        <PrimaryBtn onClick={() => { setForm(emptyForm); setModal({ mode: "create" }); }}><Plus className="h-4 w-4" /> Add Drone</PrimaryBtn>
-      </div>
+      <PageHeader
+        title="Drone Fleet"
+        subtitle={`${total} registered drones in your organization · Pixhawk hardware appears here automatically when its bridge connects`}
+        actions={<PrimaryBtn onClick={() => { setForm(emptyForm); setModal({ mode: "create" }); }}><Plus className="h-4 w-4" /> Add Drone</PrimaryBtn>}
+      />
 
       <Panel>
         <div className="flex flex-wrap gap-3">
@@ -104,7 +102,7 @@ function FleetInner() {
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
             <input value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} placeholder="Search name, code, serial, manufacturer, model…" className={`${inputCls()} pl-9`} />
           </div>
-          <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className="rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm outline-none">
+          <select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }} className={selectCls()}>
             <option value="">All statuses</option>
             {["ONLINE", "OFFLINE", "IN_FLIGHT", "MAINTENANCE"].map((s) => <option key={s} value={s}>{s.replaceAll("_", " ")}</option>)}
           </select>
@@ -124,12 +122,12 @@ function FleetInner() {
           {drones.length ? (
             <div className="overflow-x-auto">
               <table className="w-full min-w-[980px] text-left text-sm">
-                <thead className="border-b border-white/10 bg-white/[0.02] text-[11px] uppercase tracking-wider text-zinc-500">
+                <TableHead>
                   <tr>
                     <th className="px-4 py-3"><input type="checkbox" onChange={(e) => setSelected(e.target.checked ? new Set(drones.map((d) => d.id)) : new Set())} /></th>
                     {["Drone", "Manufacturer / Model", "Status", "Battery", "Last Location", "Last Seen", "Health", "Actions"].map((h) => <th key={h} className="px-4 py-3 font-medium">{h}</th>)}
                   </tr>
-                </thead>
+                </TableHead>
                 <tbody>
                   {drones.map((d) => (
                     <tr key={d.id} className="border-b border-white/5 hover:bg-white/[0.03]">
@@ -186,7 +184,7 @@ function FleetInner() {
 
       {modal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm" onClick={() => setModal(null)}>
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-white/10 bg-[#121214] p-6" onClick={(e) => e.stopPropagation()}>
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-white/10 bg-[color:var(--panel-solid)] p-6" onClick={(e) => e.stopPropagation()}>
             <h2 className="text-lg font-semibold">{modal.mode === "create" ? "Register Drone" : "Edit Drone"}</h2>
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <Field label="Drone ID (code)"><input className={inputCls()} value={form.drone_code} disabled={modal.mode === "edit"} onChange={(e) => setForm({ ...form, drone_code: e.target.value })} placeholder="DRN-001" /></Field>

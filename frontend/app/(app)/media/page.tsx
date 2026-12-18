@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Image as ImageIcon, Upload, Trash2, Download, Search } from "lucide-react";
 import { api, API_BASE_URL } from "@/lib/api";
-import { Panel, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, fmtDate } from "@/components/ui";
+import { Panel, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, fmtDate, PageHeader, Tile, selectCls } from "@/components/ui";
 
 export default function MediaPage() {
   const qc = useQueryClient();
@@ -60,16 +60,17 @@ export default function MediaPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><ImageIcon className="h-6 w-6 text-orange-400" /> Media Gallery</h1>
-          <p className="text-sm text-zinc-400">Images, video, flight logs and mission attachments. Files are stored on the media volume (MinIO-ready) with metadata in PostgreSQL.</p>
-        </div>
-        <div>
-          <input ref={fileRef} type="file" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
-          <PrimaryBtn disabled={busy} onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4" /> {busy ? "Uploading…" : "Upload file"}</PrimaryBtn>
-        </div>
-      </div>
+      <PageHeader
+        icon={ImageIcon}
+        title="Media Gallery"
+        subtitle="Images, video, flight logs and mission attachments. Files are stored on the media volume (MinIO-ready) with metadata in PostgreSQL."
+        actions={
+          <div>
+            <input ref={fileRef} type="file" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+            <PrimaryBtn disabled={busy} onClick={() => fileRef.current?.click()}><Upload className="h-4 w-4" /> {busy ? "Uploading…" : "Upload file"}</PrimaryBtn>
+          </div>
+        }
+      />
 
       {msg && <p className="rounded-xl border border-white/10 bg-white/5 px-4 py-2.5 text-sm text-zinc-200">{msg}</p>}
 
@@ -77,13 +78,13 @@ export default function MediaPage() {
         <div className="flex flex-wrap gap-3">
           <div className="relative min-w-[220px] flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search files…" className="w-full rounded-lg border border-white/10 bg-black/40 py-2 pl-9 pr-3 text-sm outline-none focus:border-orange-400/60" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search files…" className="w-full rounded-lg border border-white/10 bg-black/40 py-2 pl-9 pr-3 text-sm outline-none placeholder:text-[color:var(--text-3)] focus:border-orange-400/60" />
           </div>
-          <select value={kind} onChange={(e) => setKind(e.target.value)} className="rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm outline-none">
+          <select value={kind} onChange={(e) => setKind(e.target.value)} className={selectCls()}>
             <option value="">All types</option>
             {["image", "video", "log", "sensor", "attachment", "report"].map((k) => <option key={k} value={k}>{k}</option>)}
           </select>
-          <select value={droneId} onChange={(e) => setDroneId(e.target.value)} className="rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-sm outline-none">
+          <select value={droneId} onChange={(e) => setDroneId(e.target.value)} className={selectCls()}>
             <option value="">All drones</option>
             {(dronesQ.data?.items ?? []).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
@@ -93,7 +94,7 @@ export default function MediaPage() {
       {mediaQ.isLoading ? <Loading /> : mediaQ.error ? <ErrorState error={mediaQ.error} onRetry={() => mediaQ.refetch()} /> : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {items.map((m) => (
-            <div key={m.id as string} className="group rounded-2xl border border-white/10 bg-white/[0.04] p-3">
+            <Tile key={m.id as string} className="group !p-3">
               <div className="mb-2 flex h-28 items-center justify-center rounded-xl bg-black/40">
                 {String(m.kind) === "image" ? <ImageIcon className="h-8 w-8 text-zinc-500" /> : <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-500">{String(m.kind)}</span>}
               </div>
@@ -107,7 +108,7 @@ export default function MediaPage() {
                   <Trash2 className="h-3 w-3" /> Delete
                 </button>
               </div>
-            </div>
+            </Tile>
           ))}
           {!items.length && <div className="sm:col-span-2 lg:col-span-3 xl:col-span-4"><Panel><Empty label="No media files yet. Upload an image, video or flight log." /></Panel></div>}
         </div>

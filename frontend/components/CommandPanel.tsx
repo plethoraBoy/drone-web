@@ -189,7 +189,7 @@ export function CommandPanel({ droneId, integrationType, capabilities, compact =
           <p className="mt-1 text-[11px] text-zinc-300">This will be sent through the authorized command service and audited. Manufacturer failsafes are never bypassed.</p>
           <div className="mt-2 flex gap-2">
             <button
-              className="rounded-lg bg-red-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-400"
+              className="fill-danger rounded-lg px-3 py-1.5 text-xs font-semibold"
               onClick={() => { send.mutate({ type: confirmCmd, danger: true }); setConfirmCmd(null); }}
             >
               Confirm {confirmCmd.replaceAll("_", " ")}

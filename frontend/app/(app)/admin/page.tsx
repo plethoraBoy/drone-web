@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShieldCheck, Users, Building2, KeyRound, ScrollText, Plus } from "lucide-react";
 import { api } from "@/lib/api";
-import { Panel, StatusBadge, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, Field, inputCls, fmtDate } from "@/components/ui";
+import { Panel, StatusBadge, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, Field, inputCls, fmtDate, PageHeader, TableHead, InsetRow } from "@/components/ui";
 
 const TABS = ["Users & Roles", "Organizations & Teams", "API Keys", "Audit Logs", "System"] as const;
 
@@ -37,10 +37,7 @@ export default function AdminPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><ShieldCheck className="h-6 w-6 text-orange-400" /> System Administration</h1>
-        <p className="text-sm text-zinc-400">Organizations, teams, users, roles, API keys and audit trail. Organization data is isolated at the API layer.</p>
-      </div>
+      <PageHeader icon={ShieldCheck} title="System Administration" subtitle="Organizations, teams, users, roles, API keys and audit trail. Organization data is isolated at the API layer." />
 
       <div className="flex gap-1 overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.03] p-1.5">
         {TABS.map((t) => (
@@ -87,11 +84,11 @@ export default function AdminPage() {
           <Panel title="Platform Roles">
             <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {(rolesQ.data ?? []).map((r) => (
-                <div key={r.name as string} className="rounded-xl bg-black/30 px-3 py-2.5">
+                <InsetRow key={r.name as string} variant="card">
                   <p className="text-sm font-medium capitalize">{String(r.name).replaceAll("_", " ")}</p>
                   <p className="text-[11px] text-zinc-500">{String(r.description)}</p>
                   <p className="mt-1 text-[10px] font-mono text-orange-300/80">{Array.isArray(r.permissions) ? (r.permissions as string[]).join(", ") : ""}</p>
-                </div>
+                </InsetRow>
               ))}
             </div>
           </Panel>
@@ -149,10 +146,10 @@ export default function AdminPage() {
           {keysQ.isLoading ? <Loading /> : (
             <ul className="space-y-1.5 text-sm">
               {(keysQ.data ?? []).map((k) => (
-                <li key={k.id as string} className="flex items-center justify-between rounded-lg bg-black/30 px-3 py-2">
+                <InsetRow as="li" key={k.id as string} className="flex items-center justify-between">
                   <span>{String(k.name)}</span>
                   <span className="text-[11px] text-zinc-500">{k.revoked_at ? "revoked" : "active"} · {fmtDate(k.created_at as string)}</span>
-                </li>
+                </InsetRow>
               ))}
               {!(keysQ.data ?? []).length && <Empty label="No API keys yet." />}
             </ul>
@@ -165,9 +162,9 @@ export default function AdminPage() {
           {auditQ.isLoading ? <Loading /> : auditQ.error ? <ErrorState error={auditQ.error} onRetry={() => auditQ.refetch()} /> : (
             <div className="max-h-[480px] overflow-auto">
               <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 bg-[#141416] text-zinc-500">
+                <TableHead sticky>
                   <tr>{["Time", "Actor", "Action", "Entity"].map((h) => <th key={h} className="py-2 pr-4 font-medium">{h}</th>)}</tr>
-                </thead>
+                </TableHead>
                 <tbody>
                   {(auditQ.data?.items ?? []).map((a, i) => (
                     <tr key={i} className="border-b border-white/5">
@@ -199,7 +196,7 @@ export default function AdminPage() {
                 ["PostgreSQL", "postgres:5432 (host :5441)"],
                 ["Redis", "redis:6379 (host :6381)"],
               ].map(([n, u]) => (
-                <li key={n} className="flex justify-between rounded-lg bg-black/30 px-3 py-2"><span>{n}</span><span className="text-[11px] text-zinc-500">{u}</span></li>
+                <InsetRow as="li" key={n} className="flex justify-between"><span>{n}</span><span className="text-[11px] text-zinc-500">{u}</span></InsetRow>
               ))}
             </ul>
           </Panel>

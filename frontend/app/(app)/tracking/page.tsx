@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MapPin, Play, Pause, RotateCcw } from "lucide-react";
 import { api } from "@/lib/api";
-import { Panel, StatusBadge, SimBadge, Loading, ErrorState, Empty, GhostBtn, fmtAge, num } from "@/components/ui";
+import { Panel, StatusBadge, SimBadge, Loading, ErrorState, Empty, GhostBtn, fmtAge, num, PageHeader, Segmented, KVRow } from "@/components/ui";
 import FleetMap from "@/components/FleetMap";
 import { useAuthStore } from "@/stores/auth";
 
@@ -42,19 +42,12 @@ export default function TrackingPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><MapPin className="h-6 w-6 text-orange-400" /> Live Tracking</h1>
-          <p className="text-sm text-zinc-400">All drone positions, flight paths, geofences and history playback. Stale positions show their age.</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="flex rounded-xl border border-white/10 bg-white/5 p-1">
-            {(["street", "satellite"] as const).map((l) => (
-              <button key={l} onClick={() => setBase(l)} className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize ${base === l ? "bg-white text-black" : "text-zinc-300"}`}>{l}</button>
-            ))}
-          </div>
-        </div>
-      </div>
+      <PageHeader
+        icon={MapPin}
+        title="Live Tracking"
+        subtitle="All drone positions, flight paths, geofences and history playback. Stale positions show their age."
+        actions={<Segmented options={["street", "satellite"] as const} value={base} onChange={setBase} ariaLabel="Map base layer" />}
+      />
 
       <div className="grid gap-4 xl:grid-cols-4">
         <Panel title="Drones" className="!p-0 overflow-hidden xl:col-span-3">
@@ -86,9 +79,7 @@ export default function TrackingPage() {
                   ["Flight mode", active.flight_mode ?? "—"],
                   ["Home", active.home_lat !== null ? `${active.home_lat.toFixed(4)}, ${active.home_lng?.toFixed(4)}` : "—"],
                 ].map(([k, v]) => (
-                  <div key={k} className="flex justify-between rounded-lg bg-black/30 px-3 py-2">
-                    <span className="text-zinc-400">{k}</span><span className="font-medium">{v}</span>
-                  </div>
+                  <KVRow key={k} label={k} value={v} />
                 ))}
               </div>
             ) : <Empty label="No drones reporting." />}

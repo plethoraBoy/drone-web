@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plug, Plus, RefreshCw, FlaskConical } from "lucide-react";
 import { api } from "@/lib/api";
-import { Panel, StatusBadge, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, Field, inputCls, fmtDate } from "@/components/ui";
+import { Panel, StatusBadge, Loading, ErrorState, Empty, PrimaryBtn, GhostBtn, Field, inputCls, fmtDate, PageHeader, Tile, InsetRow } from "@/components/ui";
 
 export default function IntegrationsPage() {
   const qc = useQueryClient();
@@ -29,13 +29,12 @@ export default function IntegrationsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight"><Plug className="h-6 w-6 text-orange-400" /> Integrations</h1>
-          <p className="text-sm text-zinc-400">Drone connection adapters. An adapter only shows CONNECTED when a real link (or the simulator worker) is verified.</p>
-        </div>
-        <PrimaryBtn onClick={() => setShowForm(!showForm)}><Plus className="h-4 w-4" /> Add Adapter</PrimaryBtn>
-      </div>
+      <PageHeader
+        icon={Plug}
+        title="Integrations"
+        subtitle="Drone connection adapters. An adapter only shows CONNECTED when a real link (or the simulator worker) is verified."
+        actions={<PrimaryBtn onClick={() => setShowForm(!showForm)}><Plus className="h-4 w-4" /> Add Adapter</PrimaryBtn>}
+      />
 
       {showForm && (
         <Panel title="Register Adapter">
@@ -70,7 +69,7 @@ export default function IntegrationsPage() {
 
       <div className="grid gap-3 lg:grid-cols-2">
         {(listQ.data ?? []).map((i) => (
-          <div key={i.id as string} className="rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+          <Tile key={i.id as string}>
             <div className="flex items-start justify-between gap-2">
               <div>
                 <h3 className="font-semibold">{String(i.name)}</h3>
@@ -79,16 +78,16 @@ export default function IntegrationsPage() {
               <StatusBadge status={String(i.status)} />
             </div>
             <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
-              <div className="rounded-lg bg-black/30 px-3 py-2"><dt className="text-zinc-500">Supported devices</dt><dd className="mt-0.5 text-zinc-200">{String(i.supported_devices || "—")}</dd></div>
-              <div className="rounded-lg bg-black/30 px-3 py-2"><dt className="text-zinc-500">Last heartbeat</dt><dd className="mt-0.5 text-zinc-200">{i.last_heartbeat_at ? fmtDate(i.last_heartbeat_at as string) : "—"}</dd></div>
-              <div className="rounded-lg bg-black/30 px-3 py-2"><dt className="text-zinc-500">Last successful sync</dt><dd className="mt-0.5 text-zinc-200">{i.last_sync_at ? fmtDate(i.last_sync_at as string) : "never"}</dd></div>
-              <div className="rounded-lg bg-black/30 px-3 py-2"><dt className="text-zinc-500">Last error</dt><dd className="mt-0.5 text-zinc-200">{String(i.last_error || "—")}</dd></div>
+              <InsetRow><dt className="text-zinc-500">Supported devices</dt><dd className="mt-0.5 text-zinc-200">{String(i.supported_devices || "—")}</dd></InsetRow>
+              <InsetRow><dt className="text-zinc-500">Last heartbeat</dt><dd className="mt-0.5 text-zinc-200">{i.last_heartbeat_at ? fmtDate(i.last_heartbeat_at as string) : "—"}</dd></InsetRow>
+              <InsetRow><dt className="text-zinc-500">Last successful sync</dt><dd className="mt-0.5 text-zinc-200">{i.last_sync_at ? fmtDate(i.last_sync_at as string) : "never"}</dd></InsetRow>
+              <InsetRow><dt className="text-zinc-500">Last error</dt><dd className="mt-0.5 text-zinc-200">{String(i.last_error || "—")}</dd></InsetRow>
             </dl>
             <div className="mt-3 flex gap-2">
               <GhostBtn disabled={test.isPending} onClick={() => test.mutate(i.id as string)}><FlaskConical className="h-3.5 w-3.5" /> Test connection</GhostBtn>
               <GhostBtn onClick={() => listQ.refetch()}><RefreshCw className="h-3.5 w-3.5" /> Refresh</GhostBtn>
             </div>
-          </div>
+          </Tile>
         ))}
         {!(listQ.data ?? []).length && <Panel><Empty label="No integrations registered." /></Panel>}
       </div>

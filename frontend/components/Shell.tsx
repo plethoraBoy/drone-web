@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   LayoutDashboard, Radio, Plane, MapPin, Route, Activity, Database, Image as ImageIcon,
-  Bell, Wrench, BarChart3, Plug, ShieldCheck, Search, LogOut, X, Sun, Moon, Clock, Crosshair, Signal,
+  Bell, Wrench, BarChart3, Plug, ShieldCheck, Search, LogOut, X, Clock, Crosshair, Signal,
   MoreHorizontal,
 } from "lucide-react";
 import { Fragment, ReactNode, useEffect, useState } from "react";
@@ -14,18 +14,19 @@ import { useQuery } from "@tanstack/react-query";
 import { useFleetWs } from "@/hooks/useFleetWs";
 import { useThemeStore, applyTheme } from "@/stores/theme";
 import { Equalizer } from "@/components/Airframe";
+import { ThemeToggle } from "@/components/ui";
 
-type NavItem = { href: string; label: string; icon: typeof Plane };
+type NavItem = { href: string; label: string; short?: string; icon: typeof Plane };
 
 const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "Operations",
     items: [
       { href: "/overview", label: "Overview", icon: LayoutDashboard },
-      { href: "/live", label: "Live Operations", icon: Radio },
-      { href: "/fleet", label: "Drone Fleet", icon: Plane },
+      { href: "/live", label: "Live Operations", short: "Live", icon: Radio },
+      { href: "/fleet", label: "Drone Fleet", short: "Fleet", icon: Plane },
       { href: "/tracking", label: "Live Tracking", icon: MapPin },
-      { href: "/missions", label: "Flight Missions", icon: Route },
+      { href: "/missions", label: "Flight Missions", short: "Missions", icon: Route },
     ],
   },
   {
@@ -93,7 +94,7 @@ function RailItem({ item, active, badge }: { item: NavItem; active: boolean; bad
       {badge ? (
         <span
           className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold leading-none"
-          style={{ background: "var(--red)", color: "#fff" }}
+          style={{ background: "var(--danger-fill)", color: "var(--on-danger)" }}
         >
           {badge > 9 ? "9+" : badge}
         </span>
@@ -121,7 +122,6 @@ export function Shell({ children }: { children: ReactNode }) {
   const wsConnected = useFleetWs();
 
   const theme = useThemeStore((s) => s.theme);
-  const toggleTheme = useThemeStore((s) => s.toggle);
 
   useEffect(() => {
     applyTheme(theme);
@@ -305,15 +305,7 @@ export function Shell({ children }: { children: ReactNode }) {
               </button>
             )}
 
-            <button
-              onClick={toggleTheme}
-              aria-label="Toggle theme"
-              title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-              className="flex h-9 w-9 items-center justify-center rounded-[9px] border transition hover:brightness-110"
-              style={{ background: "var(--inset)", borderColor: "var(--line-strong)", color: "var(--orange)" }}
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
+            <ThemeToggle tone="var(--orange)" />
 
             <Link
               href="/alerts"
@@ -333,8 +325,8 @@ export function Shell({ children }: { children: ReactNode }) {
 
             <div className="hidden items-center gap-2.5 sm:flex">
               <div
-                className="flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-bold text-white ring-2"
-                style={{ background: "linear-gradient(135deg,#ff9a3d 0%,#e85f05 100%)", boxShadow: "0 0 0 2px var(--line-strong)" }}
+                className="flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-bold ring-2"
+                style={{ background: "var(--accent-fill)", color: "var(--on-accent)", boxShadow: "0 0 0 2px var(--line-strong)" }}
                 title={`${displayName} · ${role?.replaceAll("_", " ") ?? ""}`}
               >
                 {displayName.slice(0, 1)}
@@ -362,7 +354,7 @@ export function Shell({ children }: { children: ReactNode }) {
         aria-label="Primary navigation"
         className="fixed bottom-5 left-4 top-[74px] z-30 hidden w-[62px] flex-col items-center rounded-[31px] border px-2 py-3 lg:flex"
         style={{
-          background: "var(--panel)",
+          background: "var(--panel-solid)",
           borderColor: "var(--line)",
           boxShadow: "var(--card-shadow)",
           WebkitBackdropFilter: "blur(18px) saturate(135%)",
@@ -400,7 +392,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <div
           className="mx-auto flex max-w-[520px] items-stretch gap-0.5 rounded-[26px] border px-2 py-2"
           style={{
-            background: "var(--panel)",
+            background: "var(--panel-solid)",
             borderColor: "var(--line-strong)",
             boxShadow: "var(--card-shadow)",
             WebkitBackdropFilter: "blur(18px) saturate(135%)",
@@ -416,14 +408,14 @@ export function Shell({ children }: { children: ReactNode }) {
                   className="flex h-8 w-full max-w-[64px] items-center justify-center rounded-full transition-colors"
                   style={
                     itemActive
-                      ? { background: "linear-gradient(180deg,#ff9a3d,#e85f05)", color: "#fff", boxShadow: "0 6px 18px -6px rgba(255,125,31,.7)" }
+                      ? { background: "var(--accent-fill)", color: "var(--on-accent)", boxShadow: "0 6px 18px -6px rgba(255,125,31,.45)" }
                       : { color: "var(--text-3)" }
                   }
                 >
                   <Icon className="h-[18px] w-[18px]" />
                 </span>
                 <span className="text-[9.5px] font-medium leading-none" style={{ color: itemActive ? "var(--text)" : "var(--text-3)" }}>
-                  {item.label}
+                  {item.short ?? item.label}
                 </span>
               </Link>
             );
@@ -491,7 +483,7 @@ export function Shell({ children }: { children: ReactNode }) {
                           className="relative flex flex-col items-center gap-1.5 rounded-2xl border px-1 py-3 text-center transition"
                           style={
                             itemActive
-                              ? { background: "color-mix(in srgb, var(--orange) 12%, transparent)", borderColor: "color-mix(in srgb, var(--orange) 40%, transparent)", color: "var(--orange)" }
+                              ? { background: "color-mix(in srgb, var(--orange) 3%, transparent)", borderColor: "color-mix(in srgb, var(--orange) 40%, transparent)", color: "var(--orange)" }
                               : { background: "var(--inset)", borderColor: "var(--line)", color: "var(--text-2)" }
                           }
                         >
@@ -500,7 +492,7 @@ export function Shell({ children }: { children: ReactNode }) {
                           {item.href === "/alerts" && activeAlerts > 0 && (
                             <span
                               className="absolute right-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold leading-none"
-                              style={{ background: "var(--red)", color: "#fff" }}
+                              style={{ background: "var(--danger-fill)", color: "var(--on-danger)" }}
                             >
                               {activeAlerts > 9 ? "9+" : activeAlerts}
                             </span>
@@ -527,8 +519,8 @@ export function Shell({ children }: { children: ReactNode }) {
               <div className="mt-1 flex items-center justify-between gap-2 border-t pt-3" style={{ borderColor: "var(--line)" }}>
                 <div className="flex min-w-0 items-center gap-2">
                   <div
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[12px] font-bold text-white"
-                    style={{ background: "linear-gradient(135deg,#ff9a3d 0%,#e85f05 100%)" }}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[12px] font-bold"
+                    style={{ background: "var(--accent-fill)", color: "var(--on-accent)" }}
                   >
                     {displayName.slice(0, 1)}
                   </div>
@@ -538,14 +530,7 @@ export function Shell({ children }: { children: ReactNode }) {
                   </div>
                 </div>
                 <div className="flex items-center gap-1.5">
-                  <button
-                    onClick={toggleTheme}
-                    aria-label="Toggle theme"
-                    className="flex h-8 w-8 items-center justify-center rounded-full border"
-                    style={{ borderColor: "var(--line)", background: "var(--inset)", color: "var(--text-2)" }}
-                  >
-                    {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-                  </button>
+                  <ThemeToggle className="!h-8 !w-8 !rounded-full" />
                   <button
                     onClick={signOut}
                     aria-label="Sign out"

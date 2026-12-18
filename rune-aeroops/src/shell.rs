@@ -49,7 +49,7 @@ fn with_notice(s: &State, p: Palette, content: El) -> El {
                 .w_full()
                 .padding(10.0)
                 .radius(10.0)
-                .fill(p.orange.alpha(0.1))
+                .fill(p.orange.alpha(0.05))
                 .border(1.0, p.orange.alpha(0.3))
                 .gap(8.0)
                 .center_y()
@@ -91,7 +91,7 @@ fn brand(p: Palette) -> El {
                 .center()
                 .radius(10.0)
                 .fill(p.orange)
-                .child(text("AO").font(type_::H2).color(Color::srgb(0xffffff))),
+                .child(text("AO").font(type_::H2).color(p.bg)),
         )
         .child(
             col()
@@ -155,7 +155,7 @@ fn session_footer(s: &State, p: Palette) -> El {
                         .h(26.0)
                         .center()
                         .radius(13.0)
-                        .fill(p.orange.alpha(0.18))
+                        .fill(p.orange.alpha(0.05))
                         .child(
                             text(
                                 email
@@ -199,7 +199,7 @@ fn nav_item(p: Palette, screen: Screen, active: bool) -> El {
                 .center()
                 .radius(7.0)
                 .fill(if active {
-                    p.orange.alpha(0.18)
+                    p.orange.alpha(0.05)
                 } else {
                     p.inset
                 })
@@ -216,7 +216,7 @@ fn nav_item(p: Palette, screen: Screen, active: bool) -> El {
         }))
         .on_press(move |s: &mut State| s.navigate(screen));
     item = if active {
-        item.fill(p.orange.alpha(0.08))
+        item.fill(p.orange.alpha(0.05))
             .border(1.0, p.orange.alpha(0.25))
     } else {
         item.hover_fill(p.inset)
@@ -254,7 +254,7 @@ fn topbar(s: &State, p: Palette) -> El {
                 .h(30.0)
                 .center()
                 .radius(15.0)
-                .fill(p.orange.alpha(0.16))
+                .fill(p.orange.alpha(0.05))
                 .child(
                     text(
                         email
@@ -322,7 +322,7 @@ fn compact_topbar(s: &State, p: Palette) -> El {
                 .center()
                 .radius(9.0)
                 .fill(p.orange)
-                .child(text("AO").font(type_::LABEL).color(Color::srgb(0xffffff))),
+                .child(text("AO").font(type_::LABEL).color(p.bg)),
         )
         .child(
             col()
@@ -375,7 +375,7 @@ fn bottom_item(p: Palette, screen: Screen, name: &str, active: bool, more: bool)
                 .center()
                 .radius(6.0)
                 .fill(if active {
-                    p.orange.alpha(0.16)
+                    p.orange.alpha(0.05)
                 } else {
                     Color::srgb(0).alpha(0.0)
                 })

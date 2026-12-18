@@ -5,13 +5,13 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: "#0a0a0b",
-        panel: "rgba(255,255,255,0.04)",
-        accent: "#f97316",
-        ok: "#4ade80",
-        warn: "#fbbf24",
-        crit: "#f87171",
-        info: "#60a5fa",
+        ink: "var(--bg)",
+        panel: "var(--panel)",
+        accent: "var(--accent-fill)",
+        ok: "var(--mint)",
+        warn: "var(--amber)",
+        crit: "var(--red)",
+        info: "var(--sky)",
       },
       fontFamily: { sans: ["var(--font-sans)", "system-ui", "sans-serif"] },
     },

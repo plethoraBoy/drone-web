@@ -130,8 +130,8 @@ export default function FleetMap({ drones, selectedId, onSelect, route, waypoint
         el.className = "drone-marker";
         el.innerHTML = `
           <div style="display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer">
-            <div style="background:rgba(10,10,11,.85);border:1px solid ${selected ? "#f97316" : "rgba(255,255,255,.25)"};color:#fff;font-size:10px;padding:2px 6px;border-radius:999px;white-space:nowrap">${d.drone_code}${d.integration_type === "SIMULATION" ? " · SIM" : ""}</div>
-            <div style="width:26px;height:26px;border-radius:999px;background:${flying ? "#16a34a" : "#52525b"};border:2px solid ${selected ? "#f97316" : "#fff"};display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.5)">▲</div>
+            <div style="background:rgba(4,6,6,.94);border:1px solid ${selected ? "#f97316" : "rgba(255,255,255,.32)"};color:#fff;font-size:10px;padding:2px 6px;border-radius:999px;white-space:nowrap">${d.drone_code}${d.integration_type === "SIMULATION" ? " · SIM" : ""}</div>
+            <div style="width:26px;height:26px;border-radius:999px;background:${flying ? "#041c12" : "#0c0f12"};border:2px solid ${selected ? "#f97316" : flying ? "#4ade80" : "#a1a1aa"};display:flex;align-items:center;justify-content:center;color:#fff;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.5)">▲</div>
           </div>`;
         el.addEventListener("click", (ev) => {
           ev.stopPropagation();
